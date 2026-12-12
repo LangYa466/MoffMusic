@@ -74,7 +74,7 @@ jobs:
         run: |
           cd release
           version=${GITHUB_REF_NAME#v}
-          sha256sum "MoffMusic-$version-linux-x64.AppImage" "MoffMusic-$version-linux-amd64.deb" \
+          sha256sum "MoffMusic-$version-linux-x86_64.AppImage" "MoffMusic-$version-linux-amd64.deb" \
             "MoffMusic-$version-linux-x86_64.rpm" "MoffMusic-$version-windows-x64-setup.exe" \
             "MoffMusic-$version-source.tar.gz" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
