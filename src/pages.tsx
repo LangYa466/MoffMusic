@@ -109,7 +109,7 @@ export function SearchBar({ keyword, category }: { keyword: string; category: st
     e.preventDefault()
     if (query.trim()) location.hash = 'search?' + new URLSearchParams({ keyword: query.trim(), type: category })
   }}><Search size={17}/><input type="search" aria-label={tr('搜尋')} placeholder={tr('搜尋歌曲、歌手、專輯')} value={query} maxLength={60}
-    enterKeyHint="search" onChange={e => setQuery(e.target.value)}/>{!query && <kbd>Ctrl K</kbd>}</form>
+    enterKeyHint="search" onChange={e => setQuery(e.target.value)}/>{!query && <kbd>{navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>}</form>
 }
 function Description({ content }: { content: string }) {
   const tr = useText()

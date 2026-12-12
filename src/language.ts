@@ -57,7 +57,7 @@ export async function changeLanguage(locale: Language) {
   if (useLanguage.getState().busy) return
   useLanguage.setState({ busy: true, failed: false })
   try {
-    const convert = converters.get(locale) || await loadConverter(locale)
+    const convert = converters.get(locale) ?? await loadConverter(locale)
     converters.set(locale, convert)
     localStorage.setItem('moff.language', locale)
     document.documentElement.lang = locale

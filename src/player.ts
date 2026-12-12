@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { LoginRequired, stream, type Song } from './catalog.ts'
 import { modes, moveAt, removeAt, step, type Queue } from './queue.ts'
 import { equalizer, type Sound } from './sound'
-import { usePreferences } from './preferences'
+import { configure, usePreferences } from './preferences'
 import { useLanguage } from './language'
 
 const audio = new Audio()
@@ -52,19 +52,37 @@ function playbackSettings() {
 }
 
 function mediaInfo() {
-  if (!('mediaSession' in navigator)) return
   const { tracks, index } = state()
   const track = tracks[index]
   const t = useLanguage.getState().convert
-  navigator.mediaSession.metadata = track ? new MediaMetadata({
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = track ? new MediaMetadata({
     title: t(track.name), artist: t(track.artists.map(a => a.name).join('、')), album: t(track.album.name),
     artwork: track.album.cover ? [{ src: track.album.cover }] : [],
   }) : null
+  const info = track ? { id: track.mid, title: t(track.name), artists: track.artists.map(a => t(a.name)),
+    album: t(track.album.name), art: track.local ? '' : track.album.cover } : null
+  syncTransport({ track: info })
+  if (window.linuxPlayer && info && track.local && track.album.cover) {
+    const image = new Image()
+    image.onload = () => {
+      if (state().tracks[state().index] !== track || useLanguage.getState().convert !== t) return
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 384
+      canvas.getContext('2d')!.drawImage(image, 0, 0, 384, 384)
+      canvas.toBlob(async blob => {
+        if (!blob) return
+        const cover = new Uint8Array(await blob.arrayBuffer())
+        if (state().tracks[state().index] === track && useLanguage.getState().convert === t) syncTransport({ track: { ...info, cover } })
+      })
+    }
+    image.src = track.album.cover
+  }
 }
 useLanguage.subscribe((next, prev) => { if (next.convert !== prev.convert) mediaInfo() })
 usePreferences.subscribe((next, prev) => {
   if (next.sound !== prev.sound) applySound?.(next.sound)
   if (next.speed !== prev.speed || next.pitch !== prev.pitch) playbackSettings()
+  if (next.speed !== prev.speed) syncTransport()
 })
 
 audio.ontimeupdate = () => update({ position: audio.currentTime })
@@ -74,14 +92,12 @@ audio.ondurationchange = () => {
 audio.onplaying = () => {
   if (audio.paused) return
   update({ playing: true, loading: false, error: '' })
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'
 }
 audio.onpause = () => {
   if (!audio.paused) return
   update({ playing: false })
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'
 }
-audio.onended = () => skip(1, true)
+audio.onended = () => { skip(1, true); syncTransport() }
 audio.onerror = () => {
   if (audio.error) update({ loading: false, playing: false, error: '無法播放這個音訊，請檢查網路或改播其他歌曲。' })
 }
@@ -99,7 +115,6 @@ export async function play(tracks: Song[], index = 0, history: number[] = [], au
     rail: !track && s.rail === 'lyrics' ? '' : s.rail,
     panel: !track && (s.panel === 'lyrics' || s.panel === 'now') ? '' : s.panel }))
   mediaInfo()
-  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = track ? 'paused' : 'none'
   if (!track || !request || !autoplay) return
   try {
     enableAudio()
@@ -177,11 +192,90 @@ export function remove(position: number) {
   else update(result)
 }
 
+declare global {
+  interface Window {
+    linuxPlayer?: {
+      publish(state: Record<string, unknown>): void
+      listen(handler: (command: string, value?: unknown) => void): void
+    }
+  }
+}
+const loops = { None: '順序播放', Playlist: '列表循環', Track: '單曲循環' } as const
+let stopped = false
+function syncTransport(extra: Record<string, unknown> = {}) {
+  const { tracks, index, duration, position, playing, mode, shuffle, volume } = state()
+  const rate = usePreferences.getState().speed
+  const active = Boolean(tracks[index]) && !stopped && !audio.ended
+  if ('mediaSession' in navigator) {
+    const session = navigator.mediaSession
+    session.playbackState = active ? (playing ? 'playing' : 'paused') : 'none'
+    if (active && duration > 0 && Number.isFinite(duration)) {
+      session.setPositionState({ duration, playbackRate: rate, position: Math.min(duration, Math.max(0, position)) })
+    } else session.setPositionState()
+  }
+  window.linuxPlayer?.publish({ ...extra, status: active ? (playing ? 'Playing' : 'Paused') : 'Stopped',
+    position, duration, rate, volume, shuffle, loop: mode === loops.Track ? 'Track' : mode === loops.Playlist ? 'Playlist' : 'None' })
+}
+function command(name: string, value?: unknown) {
+  switch (name) {
+    case 'play': if (audio.paused) toggle(); break
+    case 'pause':
+      if (state().loading) {
+        pending?.abort()
+        update({ loading: false })
+      }
+      audio.pause()
+      break
+    case 'playpause': toggle(); break
+    case 'next': skip(1); break
+    case 'previous': skip(-1); break
+    case 'stop':
+      stopped = true
+      pending?.abort()
+      loginResume = false
+      audio.pause()
+      seek(0)
+      update({ loading: false, playing: false })
+      syncTransport()
+      break
+    case 'seekto': if (typeof value === 'number') seek(value); break
+    case 'seekby':
+      if (typeof value === 'number') {
+        const target = audio.currentTime + value
+        if (value > 0 && target > audio.duration) skip(1)
+        else seek(target)
+      }
+      break
+    case 'volume': if (typeof value === 'number' && Number.isFinite(value)) volume(Math.max(0, Math.min(1, value))); break
+    case 'shuffle': if (typeof value === 'boolean') setShuffle(value); break
+    case 'rate':
+      if (value === 0) audio.pause()
+      else if (typeof value === 'number' && value >= 0.5 && value <= 2) configure({ speed: value })
+      break
+    case 'loopStatus':
+      if (typeof value === 'string' && Object.hasOwn(loops, value)) {
+        const mode = loops[value as keyof typeof loops]
+        update({ mode })
+        localStorage.setItem('moff.mode', mode)
+      }
+  }
+}
+usePlayer.subscribe((next, prev) => {
+  if ((next.playing && !prev.playing) || next.tracks[next.index] !== prev.tracks[prev.index]) stopped = false
+  if (next.playing !== prev.playing || next.duration !== prev.duration || next.volume !== prev.volume || next.shuffle !== prev.shuffle || next.mode !== prev.mode) syncTransport()
+})
+audio.onseeked = () => syncTransport({ seeked: true })
+audio.onwaiting = () => { if (!audio.paused) update({ playing: false }) }
+window.linuxPlayer?.listen(command)
 if ('mediaSession' in navigator) {
   const session = navigator.mediaSession
-  session.setActionHandler('play', () => { if (audio.paused) toggle() })
-  session.setActionHandler('pause', () => audio.pause())
-  session.setActionHandler('previoustrack', () => skip(-1))
-  session.setActionHandler('nexttrack', () => skip(1))
-  session.setActionHandler('seekto', event => seek(event.seekTime ?? audio.currentTime))
+  session.setActionHandler('play', () => command('play'))
+  session.setActionHandler('pause', () => command('pause'))
+  session.setActionHandler('stop', () => command('stop'))
+  session.setActionHandler('previoustrack', () => command('previous'))
+  session.setActionHandler('nexttrack', () => command('next'))
+  session.setActionHandler('seekto', event => command('seekto', event.seekTime))
+  session.setActionHandler('seekbackward', event => command('seekby', -(event.seekOffset ?? 10)))
+  session.setActionHandler('seekforward', event => command('seekby', event.seekOffset ?? 10))
 }
+mediaInfo()

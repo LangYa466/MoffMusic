@@ -81,6 +81,7 @@ const app = express()
 const audioSources = new Map()
 let env
 let desktopKey
+let accountGeneration = 0
 app.use((req, res, next) => {
   const port = req.socket.localPort
   if (![`localhost:${port}`, `127.0.0.1:${port}`].includes(req.headers.host)) return res.sendStatus(403)
@@ -133,13 +134,17 @@ app.use('/api', express.json({ limit: '4kb' }), async (req, res) => {
   if (!write && !(req.method === 'GET' && (reads.has(req.path) || detail.test(req.path)))) return res.sendStatus(404)
   const url = new URL(`http://127.0.0.1${req.url}`)
   url.searchParams.delete('cookie')
+  const generation = accountGeneration
   const response = await handleRequest(new Request(url, {
     method: req.method,
     headers: { cookie: req.headers.cookie || '', 'content-type': 'application/json' },
     body: write ? JSON.stringify(req.body) : undefined,
   }), env, { qqRelay })
   const cookie = response.headers.get('set-cookie')
-  if (cookie) res.set('Set-Cookie', cookie.replace('Path=/', 'Path=/api'))
+  if (cookie) {
+    if (req.path === '/logout' || req.path === '/login/qr/check') accountGeneration++
+    res.set('Set-Cookie', cookie.replace('Path=/', 'Path=/api'))
+  }
   const result = await response.json()
   if (req.path.startsWith('/getMusicPlay/') && response.ok) {
     const mid = req.path.split('/').at(-1)
@@ -158,7 +163,7 @@ app.use('/api', express.json({ limit: '4kb' }), async (req, res) => {
   if (req.path === '/logout') audioSources.clear()
   if (req.path === '/login/refresh') {
     const rotation = result.data
-    if (rotation?.rotated) {
+    if (rotation?.rotated && generation === accountGeneration) {
       res.cookie('qqmusic_session', rotation.token, {
         httpOnly: true, sameSite: 'lax', path: '/api', expires: new Date(rotation.expiresAt),
       })

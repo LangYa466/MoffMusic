@@ -23,11 +23,16 @@ function Flag({ locale }: { locale: Language }) {
 }
 export function LanguagePicker() {
   const { locale, failed, busy, convert: tr } = useLanguage()
-  return <><label className="setting language-picker"><span>{tr('顯示語言')}</span>
-    <span className="language-field"><Flag locale={locale}/><select disabled={busy} value={locale} onChange={e => changeLanguage(e.target.value as Language)}>
-      <option value="zh-TW">🇹🇼 繁體中文（臺灣）</option><option value="zh-CN">🇨🇳 简体中文</option>
-    </select><span aria-hidden="true">{locale === 'zh-TW' ? '繁體中文（臺灣）' : '简体中文'}</span><ChevronRight size={15}/></span>
-  </label>{failed && <button onClick={() => changeLanguage(locale)}>{tr('字典載入失敗，重新載入')}</button>}</>
+  return <><fieldset className="language-picker" aria-busy={busy}>
+    <legend>{tr('顯示語言')}</legend>
+    <div className="language-options">{(['zh-TW', 'zh-CN'] as const).map(value =>
+      <label key={value} lang={value}>
+        <input type="radio" name="language" value={value} checked={locale === value}
+          aria-disabled={busy} onChange={() => changeLanguage(value)}/>
+        <Flag locale={value}/><span>{value === 'zh-TW' ? '繁體中文（臺灣）' : '简体中文'}</span>
+        <Check size={16} aria-hidden="true"/>
+      </label>)}</div>
+  </fieldset>{failed && <button onClick={() => changeLanguage(locale)}>{tr('字典載入失敗，重新載入')}</button>}</>
 }
 const headings = ['歡迎使用 MoffMusic', '從哪裡開始聽？', '掌握播放與歌詞']
 export function Welcome() {

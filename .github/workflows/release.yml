@@ -17,6 +17,12 @@ jobs:
             platform: linux
           - os: windows-2022
             platform: win
+          - os: macos-15
+            platform: mac
+            arch: arm64
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -30,15 +36,31 @@ jobs:
         run: node -e "require('node:assert/strict').equal(process.env.GITHUB_REF_NAME, 'v' + require('./package.json').version)"
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools libcrypt1 libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools libcrypt1 libgtk-3-0t64 libnss3 libasound2t64 libgbm1 dbus-daemon libglib2.0-bin
       - run: npm ci
       - run: npx --no-install install-electron
       - run: npm test
       - run: npm run dist:${{ matrix.platform }}
+        if: runner.os != 'macOS'
+      - name: Package native macOS disk image
+        if: runner.os == 'macOS'
+        run: npm run dist:mac -- --${{ matrix.arch }}
+      - name: Test desktop media and persistent settings
+        if: runner.os != 'Linux'
+        run: node tests/desktop.mjs
+      - name: Verify macOS app and run offscreen
+        if: runner.os == 'macOS'
+        run: |
+          executable=$(find release -path '*/MoffMusic.app/Contents/MacOS/MoffMusic' -print -quit)
+          test -n "$executable"
+          codesign --verify --deep --strict "${executable%/Contents/MacOS/MoffMusic}"
+          hdiutil verify release/*.dmg
+          node scripts/desktop-smoke.mjs "$executable"
       - name: Test packaged Linux desktop without a display
         if: runner.os == 'Linux'
         run: |
           node scripts/desktop-smoke.mjs release/linux-unpacked/moffmusic
+          dbus-run-session -- node tests/desktop.mjs
           dpkg-deb --info release/*.deb
           rpm -qip release/*.rpm
           npm run source
@@ -46,10 +68,11 @@ jobs:
         if: runner.os == 'Windows'
         run: node scripts/desktop-smoke.mjs release/win-unpacked/MoffMusic.exe
       - name: Verify auto-update checksums
+        if: runner.os != 'macOS'
         run: node scripts/verify-feed.mjs ${{ matrix.platform }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: moffmusic-${{ matrix.platform }}
+          name: moffmusic-${{ matrix.arch || matrix.platform }}
           if-no-files-found: error
           compression-level: 0
           path: |
@@ -57,6 +80,7 @@ jobs:
             release/*.deb
             release/*.rpm
             release/*.exe
+            release/*.dmg
             release/*.exe.blockmap
             release/latest.yml
             release/latest-linux.yml
@@ -68,7 +92,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: moffmusic-*
           merge-multiple: true
@@ -80,9 +104,10 @@ jobs:
           cd release
           version=${GITHUB_REF_NAME#v}
           sha256sum "MoffMusic-$version-linux-x86_64.AppImage" "MoffMusic-$version-linux-amd64.deb" \
+            "MoffMusic-$version-mac-arm64.dmg" "MoffMusic-$version-mac-x64.dmg" \
             "MoffMusic-$version-linux-x86_64.rpm" "MoffMusic-$version-windows-x64-setup.exe" \
             "MoffMusic-$version-source.tar.gz" latest-linux.yml latest.yml ./*.exe.blockmap > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "MoffMusic $GITHUB_REF_NAME" --generate-notes \
-            --notes 'Linux x64: Fedora (RPM), Debian / Ubuntu (DEB), AppImage. Windows x64: NSIS installer. Unsigned binaries. The source archive includes AMLL; the integrated application is distributed under AGPL-3.0-only.' \
-            ./*.AppImage ./*.deb ./*.rpm ./*.exe ./*-source.tar.gz ./*.exe.blockmap latest-linux.yml latest.yml SHA256SUMS
+            --notes 'Linux x64: RPM, DEB, AppImage. Windows x64: NSIS. macOS: Apple Silicon and Intel DMG (ad hoc signed, not notarized). Verify SHA256SUMS before installing. The source archive includes AMLL; the integrated application is distributed under AGPL-3.0-only.' \
+            ./*.AppImage ./*.deb ./*.rpm ./*.exe ./*.dmg ./*-source.tar.gz ./*.exe.blockmap latest-linux.yml latest.yml SHA256SUMS

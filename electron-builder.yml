@@ -7,6 +7,7 @@ npmRebuild: false
 files:
   - desktop.mjs
   - updates.mjs
+  - mpris.mjs
   - preload.cjs
   - server.mjs
   - package.json
@@ -72,6 +73,13 @@ rpm:
 win:
   icon: build/icon.ico
   target: nsis
+mac:
+  category: public.app-category.music
+  icon: build/icon.png
+  identity: '-'
+  hardenedRuntime: false
+  target: dmg
+  artifactName: MoffMusic-${version}-mac-${arch}.${ext}
 nsis:
   artifactName: MoffMusic-${version}-windows-x64-setup.exe
   oneClick: false

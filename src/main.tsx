@@ -3,7 +3,7 @@ import { ChevronLeft, CircleUserRound, FolderOpen, PanelLeft, Settings as Settin
 import { Glyph, type SymbolName } from './icons'
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, categories, stations, type Category, type Group } from './catalog'
+import { api, categories, LoginRequired, stations, type Category, type Group } from './catalog'
 import { ArtistPage, Library, Radio, RecordPage, SearchBar, SearchPage, SongPage, Today, useLists } from './pages'
 import { LocalMusic } from './features'
 import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
@@ -128,16 +128,28 @@ function App() {
   const panel = usePlayer(s => s.panel)
   useEffect(() => {
     if (!account.data) return
+    const controller = new AbortController()
+    let lastCheck = 0
     async function refresh() {
+      if (Date.now() - lastCheck < 5 * 60_000) return
+      lastCheck = Date.now()
       try {
-        await api('/login/refresh', {}, {})
-      } catch {
-        await cache.invalidateQueries({ queryKey: ['account'] })
+        await api('/login/refresh', {}, {}, controller.signal)
+      } catch (error) {
+        if (error instanceof LoginRequired && !controller.signal.aborted) {
+          cache.setQueryData(['account'], null)
+          cache.removeQueries({ predicate: q => ['library', 'likes', 'own', 'radio'].includes(String(q.queryKey[0])) })
+        }
       }
     }
     void refresh()
     const timer = setInterval(refresh, 3 * 60 * 60 * 1000)
-    return () => clearInterval(timer)
+    window.addEventListener('focus', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      controller.abort()
+    }
   }, [!!account.data])
   useLayoutEffect(() => {
     const element = main.current!

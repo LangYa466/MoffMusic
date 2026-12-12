@@ -48,11 +48,19 @@
 .equalizer input[type=range]::-webkit-slider-thumb { background: var(--berry); box-shadow: 0 0 0 3px var(--shelf); width: 14px; height: 14px }
 .settings-end { border-top: 1px solid var(--separator); margin-top: 12px; padding-top: 14px }
 .settings-end button:first-child { color: var(--muted); font-size: 14px }
-.language-field { isolation: isolate; display: inline-flex; align-items: center; gap: 8px; position: relative; background: var(--shelf); border-radius: 10px; padding: 10px; font-size: 14px }
-.language-field select { cursor: pointer; position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; opacity: 0; z-index: 1 }
-.language-field:focus-within { outline: 3px solid var(--focus) }
-.language-field .flag { width: 24px; height: 16px; border-radius: 3px; stroke: none; box-shadow: 0 0 0 1px var(--separator) }
-.language-field svg:last-child { transform: rotate(90deg); color: var(--muted) }
+.language-picker { min-width: 0; margin: 16px 0 8px; padding: 0; border: 0; container-type: inline-size }
+.language-picker legend { padding: 0; margin-bottom: 9px; font-size: 14px; font-weight: 600 }
+.language-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 4px; gap: 4px; border-radius: 14px; background: var(--shelf) }
+.language-options label { position: relative; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 8px 12px; border-radius: 10px; color: var(--muted); font-size: 14px; cursor: pointer; transition: background-color var(--quick) ease }
+.language-options input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit }
+.language-options .flag { width: 24px; height: 16px; border-radius: 3px; stroke: none; box-shadow: 0 0 0 1px var(--separator) }
+.language-options svg:last-child { margin-left: auto; color: var(--berry); stroke-width: 3; visibility: hidden }
+.language-options label:has(:checked) { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 1px 4px var(--shadow) }
+.language-options input:checked ~ svg:last-child { visibility: visible }
+.language-options label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px }
+.language-picker[aria-busy=true] label { cursor: progress }
+@media (hover:hover) { .language-options label:not(:has(:checked)):hover { background: var(--hover); color: var(--ink) } }
+@container (max-width: 408px) { .language-options { grid-template-columns: 1fr } }
 .about-links { display: flex; justify-content: space-between; align-items: center; color: var(--berry); font-size: 14px; margin-top: 6px }
 .about-links button { padding-inline: 0 }
 .updates { border-block: 1px solid var(--separator); margin: 8px 0 }
@@ -68,7 +76,7 @@
 .guide-text h1 { font-size: clamp(23px,4vw,28px); margin-bottom: 15px; outline: none }
 .guide-text p,.guide-text small { color: var(--muted); line-height: 1.6 }
 .guide-text small { display: block; margin-top: 6px; font-weight: 400 }
-.guide-text .setting { margin-block: 20px }
+.guide-text .language-picker { margin-block: 20px 12px }
 .guide-nav { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; margin-top: 24px }
 .guide-nav button:first-child { justify-self: start; color: var(--muted) }
 .guide-nav button:last-child { justify-self: end; min-width: 95px }
@@ -83,7 +91,6 @@
 @media (max-width: 560px) {
   .guide-text { padding: 20px }
   .guide-nav .accent { padding-inline: 10px }
-  .language-field { font-size: 13px; gap: 4px }
   .preferences { margin: auto 0 0; width: 100%; max-height: 94dvh; border-radius: 22px 22px 0 0 }
   .preference-body { padding: 16px 16px calc(15px + env(safe-area-inset-bottom)) }
   .sections { margin: 14px 0 }
