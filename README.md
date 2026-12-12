@@ -52,3 +52,12 @@ MoffMusic 是支援本機音樂與 QQ 音樂的非官方桌面播放器。
 ## 授權
 
 自有程式碼採 [MIT](LICENSE)。含 AMLL 的整合版本採 [AGPL-3.0-only](licenses/AGPL-3.0.txt)。詳見[第三方授權](THIRD_PARTY_NOTICES.md)。
+
+## 致謝 · Thanks
+
+特別感謝 [amtoaer/Lyrune](https://github.com/amtoaer/lyrune) 分享 QQ 音樂客戶端的實作，讓我們能對照收藏、歌單分頁、歌手與專輯的請求格式。
+
+- [QQ Music API](https://github.com/yakult-green-tea/qq-music-api) — QQ 音樂登入、曲庫與播放服務。
+- [AMLL](https://github.com/amll-dev/applemusic-like-lyrics) — 同步歌詞渲染與動態效果。
+- [OpenCC](https://github.com/BYVoid/OpenCC) 與 [opencc-wasm](https://github.com/frankslin/OpenCC/tree/opencc-wasm-develop/wasm-lib) — 本機繁簡轉換。
+- [Electron](https://github.com/electron/electron)、[electron-builder](https://github.com/electron-userland/electron-builder) 與 [mpris-service](https://github.com/JellyBrick/mpris-service) — 桌面整合、發行與 Linux 媒體控制。

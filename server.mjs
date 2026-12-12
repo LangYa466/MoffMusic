@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import express from 'express'
+import { catalogPage } from './catalog-requests.mjs'
 
 const require = createRequire(import.meta.url)
 const { handleRequest } = require('@yakult-green-tea/qq-music-api/serverless')
@@ -125,11 +126,15 @@ app.get('/audio/:id', async (req, res) => {
     else res.destroy()
   }
 })
-app.use('/api', express.json({ limit: '4kb' }), async (req, res) => {
+app.use('/api', express.json({ limit: '4kb' }), (req, res, next) => {
   res.set('Cache-Control', 'private, no-store')
   if (req.get('X-Moff') !== '1' || (req.get('Origin') && req.get('Origin') !== `http://${req.headers.host}`)) {
     return res.sendStatus(403)
   }
+  next()
+})
+app.get('/api/catalog/:kind/:id', catalogPage)
+app.use('/api', async (req, res) => {
   const write = req.method === 'POST' && ['/user/song/like', '/login/refresh'].includes(req.path)
   if (!write && !(req.method === 'GET' && (reads.has(req.path) || detail.test(req.path)))) return res.sendStatus(404)
   const url = new URL(`http://127.0.0.1${req.url}`)

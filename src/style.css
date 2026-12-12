@@ -14,8 +14,8 @@
   --hover: light-dark(#33333d0d,#ffffff12);
   --selection: light-dark(#38384219,#ffffff1d);
   --ease-surface: cubic-bezier(.22,1,.36,1);
-  --quick: 150ms;
-  --enter: 250ms;
+  --quick: 120ms;
+  --enter: 167ms;
   --bottom: calc(92px + env(safe-area-inset-bottom));
   --side: 214px;
   --rail: 0px;
@@ -133,7 +133,14 @@ dt { color: var(--muted) }
 .current .track-name > a,.liked { color: var(--berry) }
 .current .thumb > svg,.thumb:focus-visible > svg { opacity: 1 }
 .row-menu { color: var(--muted) }
-.song-actions { position: fixed; inset: auto; width: 205px; margin: 0; border: 1px solid var(--separator); padding: 6px; border-radius: 15px; background: var(--glass); color: var(--ink); backdrop-filter: blur(35px) saturate(160%); box-shadow: 0 8px 35px #0002 }
+.song-actions { position: fixed; inset: auto; width: min(214px,calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; margin: 0; border: 1px solid var(--separator); padding: 6px; border-radius: 15px; background: var(--glass); color: var(--ink); backdrop-filter: blur(35px) saturate(160%); box-shadow: 0 8px 35px #0002; transform-origin: right var(--origin-y,top) }
+.row-menu[aria-expanded=true],.song-actions :focus-visible { color: var(--berry); background: var(--selection) }
+.song-actions :focus-visible { outline-offset: -2px }
+.favorite[aria-busy=true] { cursor: progress }
+.favorite .busy-icon { opacity: 1; color: var(--berry) }
+.favorite:has(.busy-icon) { opacity: .85 }
+.track .favorite,.track .row-menu { width: 36px; min-height: 36px }
+.track .favorite:not(.liked,[aria-busy=true]) { color: var(--muted) }
 .song-actions button,.song-actions a { display: flex; width: 100%; padding: 10px; border-radius: 9px; align-items: center; justify-content: flex-start; gap: 12px }
 .song-actions a:first-of-type { border-top: 1px solid var(--separator) }
 .track-actions .accent { color: var(--paper); background: var(--ink) }
@@ -315,15 +322,31 @@ dialog.queue .line { background: var(--paper) }
 html[data-density=compact] .track { padding-block: 4px; contain-intrinsic-block-size: auto 36px }
 html[data-density=compact] .track .thumb { width: 36px; height: 36px }
 html[data-density=compact] .track-name { gap: 0 }
-html[data-motion=normal] dialog[open] { transition: opacity var(--quick) ease,transform var(--enter) var(--ease-surface) }
-html[data-motion=normal] dialog[open]::backdrop { transition: background-color var(--quick) ease }
-@starting-style {
-  html[data-motion=normal] dialog[open] { opacity: 0; transform: translateY(8px) }
-  html[data-motion=normal] dialog.queue[open] { transform: translateX(24px) }
-  html[data-motion=normal] dialog[open]::backdrop { background-color: transparent }
+@keyframes surface-in { from { opacity: 0; translate: var(--entry-x,0) var(--entry-y,0) } }
+@keyframes saving { to { rotate: 1turn } }
+@keyframes cover-in { from { opacity: .45 } }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion=normal] {
+    & dialog[open],& .rail,& .error,& aside.visible,& .preferences section { animation: surface-in var(--enter) var(--ease-surface) }
+    & dialog[open]:not(.stage),& .error { --entry-y: 6px }
+    & dialog[open]::backdrop { animation: surface-in var(--quick) ease-out }
+    & .rail { --entry-x: 12px }
+    & aside.visible { --entry-x: -12px }
+    & .preferences section { animation-duration: var(--quick) }
+    & .now .art img,& .sleeve .art img,& .ambient img { animation: cover-in var(--enter) ease-out }
+    & .busy-icon { animation: saving .9s linear 4 }
+    & .song-actions { transition: opacity 90ms ease-out,transform 90ms ease-out,display 90ms allow-discrete,overlay 90ms allow-discrete; opacity: 0; transform: scale(.98); pointer-events: none }
+    & .song-actions:popover-open { opacity: 1; transform: none; transition-duration: var(--quick); transition-timing-function: var(--ease-surface); pointer-events: auto }
+    @starting-style {
+      & .song-actions:popover-open { opacity: 0; transform: scale(.97) }
+    }
+    & .track .thumb > svg { transition: opacity var(--quick) ease }
+    & .language-options input:checked ~ svg:last-child { animation: surface-in var(--quick) ease-out }
+  }
 }
+html[data-input=keyboard] *,html[data-input=keyboard] *::before,html[data-input=keyboard] dialog::backdrop { transition-duration: 0s !important; animation-duration: 0s !important }
 html[data-motion=reduced] .sleeve { transform: none }
-html[data-motion=reduced] * { transition: none !important; animation: none !important }
+html[data-motion=reduced] *,html[data-motion=reduced] *::before,html[data-motion=reduced] *::after { transition: none !important; animation: none !important }
 @media (prefers-reduced-motion: reduce) {
   *,*::after,*::before { transition: none !important; animation: none !important }
   .sleeve { transform: none }

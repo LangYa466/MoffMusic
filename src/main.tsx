@@ -184,9 +184,10 @@ function App() {
       usePlayer.setState({ panel: '' })
     }
     const keyboard = (e: KeyboardEvent) => {
+      document.documentElement.dataset.input = 'keyboard'
       if (e.key === 'Escape') setNav(false)
-      if (e.isComposing || e.altKey || useSettings.getState().tab || useGuide.getState().open || document.querySelector('.update-notice[open]')) return
-      if (e.key === 'Escape' && !usePlayer.getState().panel && !document.querySelector(':popover-open')) usePlayer.setState({ rail: '' })
+      if (e.isComposing || e.altKey || useSettings.getState().tab || useGuide.getState().open || document.querySelector('.update-notice[open],:popover-open')) return
+      if (e.key === 'Escape' && !usePlayer.getState().panel) usePlayer.setState({ rail: '' })
       if ((e.ctrlKey || e.metaKey) && e.key === ',' && usePlayer.getState().panel !== 'login') {
         e.preventDefault()
         useSettings.setState({ tab: 'appearance' })
@@ -209,11 +210,14 @@ function App() {
         else seek(usePlayer.getState().position + 5 * direction)
       }
     }
+    const pointer = () => { document.documentElement.dataset.input = 'pointer' }
+    window.addEventListener('pointerdown', pointer, true)
     window.addEventListener('hashchange', navigate)
-    window.addEventListener('keydown', keyboard)
+    window.addEventListener('keydown', keyboard, true)
     return () => {
+      window.removeEventListener('pointerdown', pointer, true)
       window.removeEventListener('hashchange', navigate)
-      window.removeEventListener('keydown', keyboard)
+      window.removeEventListener('keydown', keyboard, true)
     }
   }, [])
   async function logout() {

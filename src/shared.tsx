@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, Info, ListEnd, ListPlus, Music2, Search, X } from 'lucide-react'
-import { createContext, Fragment, memo, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, ChevronUp, Info, ListEnd, ListPlus, LoaderCircle, Music2, Search, X } from 'lucide-react'
+import { createContext, Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Glyph } from './icons'
-import { api, LoginRequired, personal, time, type Artist, type Playlist, type Song } from './catalog'
+import { api, favoriteRequest, LoginRequired, personal, time, type Artist, type Playlist, type Song } from './catalog'
 import { enqueue, move, play, remove, setShuffle, usePlayer } from './player'
 import { useText } from './language'
 
@@ -41,32 +41,52 @@ export function Feedback({ error, retry }: { error: Error | null; retry?: () => 
     {error instanceof LoginRequired ? <LoginButton/> : retry && <button onClick={retry}>{tr('再試一次')}</button>}</> : tr('載入中…')}</div>
 }
 const Favorites = createContext<{
-  ids: Set<string>; pending: boolean; error: boolean; change: (track: Song) => void
+  ids: Set<string>; pending: Set<string>; loading: boolean; change: (track: Song) => void
 } | null>(null)
 
 export function FavoritesProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   const account = useAccount()
   const likes = useLibraryLikes()
-  const ids = useMemo(() => new Set(likes.data?.map(t => t.mid)), [likes.data])
-  const mutation = useMutation({ mutationFn: async (track: Song) => {
-    const liked = ids.has(track.mid)
-    const { id, mid, type } = track
-    const result = await api('/user/song/like', {}, { song: { id, mid, type }, liked: !liked })
-    if (result.liked !== !liked) throw new Error('未能確認收藏狀態。')
-    return result.liked
-  }, onSuccess(value, track) {
-    client.setQueryData<Song[]>(['likes'], (old = []) => value ? [track, ...old] : old.filter(t => t.mid !== track.mid))
+  const [confirmed, setConfirmed] = useState<{ account: unknown; ids: Set<string> }>()
+  const ids = useMemo(() => likes.data ? new Set(likes.data.map(t => t.mid)) :
+    confirmed && confirmed.account === account.data ? confirmed.ids : new Set<string>(), [likes.data, confirmed, account.data])
+  const pendingMids = useMutationState({ filters: { mutationKey: ['favorite'], status: 'pending' },
+    select: m => (m.state.variables as Song).mid })
+  const pending = useMemo(() => new Set(pendingMids), [pendingMids])
+  const mutation = useMutation({ mutationKey: ['favorite'], retry: false, mutationFn: async (track: Song) => {
+    const request = favoriteRequest(track, !ids.has(track.mid))
+    if (client.getQueryData(['account']) !== account.data) throw new LoginRequired()
+    const result = await api('/user/song/like', {}, request)
+    if (result.liked !== request.liked) throw new Error('未能確認收藏狀態。')
+    return request.liked
+  }, onSuccess: async (liked, track) => {
+    await client.cancelQueries({ queryKey: ['likes'] })
+    if (client.getQueryData(['account']) !== account.data) return
+    if (client.getQueryData(['likes'])) {
+      client.setQueryData<Song[]>(['likes'], (old = []) => {
+        const others = old.filter(t => t.mid !== track.mid)
+        return liked ? [track, ...others] : others
+      })
+    } else {
+      setConfirmed(previous => {
+        const next = new Set(previous?.account === account.data ? previous?.ids : [])
+        if (liked) next.add(track.mid)
+        else next.delete(track.mid)
+        return { account: account.data, ids: next }
+      })
+      void client.invalidateQueries({ queryKey: ['likes'] })
+    }
+    usePlayer.setState({ notice: liked ? '已加入「我喜歡」' : '已取消喜歡' })
   }, onError(error) {
     if (error instanceof LoginRequired) usePlayer.setState({ panel: 'login' })
     else usePlayer.setState({ notice: error.message })
     void client.invalidateQueries({ queryKey: ['likes'] })
   } })
-  return <Favorites.Provider value={{ ids, error: !!likes.error, pending: mutation.isPending || likes.isFetching,
+  return <Favorites.Provider value={{ ids, pending, loading: account.isPending,
     change(track) {
       if (!account.data || likes.error instanceof LoginRequired) usePlayer.setState({ panel: 'login' })
-      else if (likes.error) void likes.refetch()
-      else mutation.mutate(track)
+      else if (!pending.has(track.mid)) mutation.mutate(track)
     } }}>{children}</Favorites.Provider>
 }
 export function Like({ track }: { track: Song }) {
@@ -74,24 +94,62 @@ export function Like({ track }: { track: Song }) {
   const favorites = useContext(Favorites)!
   if (track.local) return null
   const liked = favorites.ids.has(track.mid)
-  return <button title={tr(favorites.error ? '重新載入喜歡狀態' : liked ? '取消喜歡' : '喜歡')} aria-pressed={liked} className={liked ? 'liked' : ''}
-    disabled={favorites.pending} onClick={() => favorites.change(track)}><Glyph name="favorite" size={18} filled={liked}/></button>
+  const saving = favorites.pending.has(track.mid)
+  const busy = saving || favorites.loading
+  const label = tr(busy ? '正在同步喜歡狀態' : liked ? '取消喜歡' : '喜歡')
+  return <button title={label} aria-label={label} aria-pressed={liked} aria-busy={busy} className={liked ? 'favorite liked' : 'favorite'}
+    disabled={busy} onClick={() => favorites.change(track)}>{saving ? <LoaderCircle className="busy-icon" size={18}/> : <Glyph name="favorite" size={18} filled={liked}/>}</button>
 }
 function TrackActions({ track }: { track: Song }) {
   const tr = useText()
   const menu = useRef<HTMLDivElement>(null)
-  return <><button title={tr('更多操作')} className="row-menu" onClick={e => {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const id = useId()
+  function open(last: boolean, keyboard: boolean) {
     const el = menu.current!
-    const bounds = e.currentTarget.getBoundingClientRect()
+    const bounds = trigger.current!.getBoundingClientRect()
+    if (el.matches(':popover-open')) return el.hidePopover()
     el.showPopover()
+    const below = bounds.bottom + el.offsetHeight + 12 < innerHeight
+    el.style.setProperty('--origin-y', below ? 'top' : 'bottom')
     el.style.left = `${Math.max(8, bounds.right - el.offsetWidth)}px`
-    el.style.top = `${bounds.bottom + el.offsetHeight + 12 < innerHeight ? bounds.bottom + 4 : Math.max(8, bounds.top - el.offsetHeight - 4)}px`
+    el.style.top = `${below ? bounds.bottom + 4 : Math.max(8, bounds.top - el.offsetHeight - 4)}px`
+    if (keyboard) el.querySelector<HTMLElement>(last ? ':scope > :last-child' : 'button')?.focus({ preventScroll: true })
+  }
+  return <><button title={tr('更多操作')} className="row-menu" aria-controls={id} aria-expanded={false} aria-haspopup="menu" ref={trigger}
+    onClick={e => open(false, !e.detail)} onKeyDown={e => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      e.preventDefault()
+      open(e.key === 'ArrowUp', true)
   }}><Glyph name="more" size={18}/></button>
-  <div ref={menu} popover="auto" className="song-actions" onClick={() => menu.current?.hidePopover()}>
-    <button onClick={() => enqueue(track, true)}><ListPlus size={18}/>{tr('下一首播放')}</button>
-    <button onClick={() => enqueue(track, false)}><ListEnd size={18}/>{tr('加入播放列表')}</button>
-    <a href={link('song', track.mid, track.name)}><Info size={17}/>{tr('歌曲介紹')}</a>
-    {track.album.mid && <a href={link('album', track.album.mid, track.album.name)}><Glyph name="library" size={17}/>{tr('顯示專輯')}</a>}
+  <div id={id} ref={menu} role="menu" aria-label={tr(track.name)} popover="auto" className="song-actions" onToggle={e => {
+    trigger.current?.setAttribute('aria-expanded', String(e.newState === 'open'))
+  }} onKeyDown={e => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      menu.current?.hidePopover()
+      trigger.current?.focus({ preventScroll: true })
+    }
+    if (e.key === 'Tab') {
+      menu.current?.hidePopover()
+      trigger.current?.focus({ preventScroll: true })
+    }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault()
+      const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button,a'))
+      const current = items.indexOf(document.activeElement as HTMLElement)
+      const index = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (current + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
+      items[index].focus({ preventScroll: true })
+    }
+  }} onClick={() => {
+    menu.current?.hidePopover()
+    trigger.current?.focus({ preventScroll: true })
+  }}>
+    <button role="menuitem" onClick={() => enqueue(track, true)}><ListPlus size={18}/>{tr('下一首播放')}</button>
+    <button role="menuitem" onClick={() => enqueue(track, false)}><ListEnd size={18}/>{tr('加入播放列表')}</button>
+    <a role="menuitem" href={link('song', track.mid, track.name)}><Info size={17}/>{tr('歌曲介紹')}</a>
+    {track.album.mid && <a role="menuitem" href={link('album', track.album.mid, track.album.name)}><Glyph name="library" size={17}/>{tr('顯示專輯')}</a>}
   </div></>
 }
 export const TrackList = memo(function TrackList({ tracks, queue = false, numbers }: {
@@ -100,8 +158,31 @@ export const TrackList = memo(function TrackList({ tracks, queue = false, number
   const tr = useText()
   const current = usePlayer(s => s.tracks[s.index])
   const index = usePlayer(s => s.index)
+  const list = useRef<HTMLDivElement>(null)
+  const movement = useRef<{ from: number; direction: -1 | 1; keyboard: boolean } | null>(null)
+  function reorder(from: number, direction: -1 | 1, keyboard: boolean) {
+    movement.current = { from, direction, keyboard }
+    move(from, direction)
+  }
+  useLayoutEffect(() => {
+    if (!movement.current || !list.current) return
+    const { from, direction, keyboard } = movement.current
+    movement.current = null
+    const rows = list.current.children
+    const destination = rows[from + direction]
+    if (keyboard) {
+      const action = direction === 1 ? '.move-down:enabled' : '.move-up:enabled'
+      const button = destination.querySelector<HTMLButtonElement>(action) ?? destination.querySelector<HTMLButtonElement>('.thumb')
+      button?.focus()
+    } else if (document.documentElement.dataset.motion === 'normal') {
+      for (const [row, sign] of [[destination, -direction], [rows[from], direction]] as const) {
+        row.querySelector('.track-name')?.animate([{ transform: `translateY(${sign * 8}px)`, opacity: .55 },
+          { transform: 'none', opacity: 1 }], { duration: 167, easing: 'cubic-bezier(.22,1,.36,1)' })
+      }
+    }
+  }, [tracks])
   if (!tracks.length) return <p className="feedback">{tr('目前沒有歌曲')}</p>
-  return <div className={queue ? 'tracks compact' : numbers ? 'tracks numbered' : 'tracks'}>{tracks.map((t, i) => <div
+  return <div ref={list} className={queue ? 'tracks compact' : numbers ? 'tracks numbered' : 'tracks'}>{tracks.map((t, i) => <div
     key={`${t.mid}-${i}`} aria-current={(queue ? index === i : current?.mid === t.mid) || undefined}
     className={'track' + ((queue ? index === i : current?.mid === t.mid) ? ' current' : '')}>
     <button className="thumb" title={'播放 ' + tr(t.name)} onClick={() => play(tracks, i)}>
@@ -112,8 +193,8 @@ export const TrackList = memo(function TrackList({ tracks, queue = false, number
     <small>{t.duration > 0 ? time(t.duration) : '–'}</small>
     <Like track={t}/>
     {queue ? <>
-      <button title="上移" disabled={i === 0} onClick={() => move(i, -1)}><ChevronUp size={16}/></button>
-      <button title="下移" disabled={i === tracks.length - 1} onClick={() => move(i, 1)}><ChevronDown size={16}/></button>
+      <button className="move-up" title="上移" disabled={i === 0} onClick={e => reorder(i, -1, !e.detail)}><ChevronUp size={16}/></button>
+      <button className="move-down" title="下移" disabled={i === tracks.length - 1} onClick={e => reorder(i, 1, !e.detail)}><ChevronDown size={16}/></button>
       <button title={tr('從播放列表移除')} onClick={() => remove(i)}><X size={16}/></button></> : <TrackActions track={t}/>}
   </div>)}</div>
 })

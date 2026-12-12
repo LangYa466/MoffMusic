@@ -11,6 +11,7 @@ files:
   - mpris.mjs
   - preload.cjs
   - server.mjs
+  - catalog-requests.mjs
   - package.json
   - dist/**/*
   - build/icon.png

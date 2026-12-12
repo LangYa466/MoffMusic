@@ -40,7 +40,13 @@ function StationArt({ kind }: { kind: string }) {
 }
 export function Today({ home = false }: { home?: boolean }) {
   const tr = useText()
-  const list = useQuery({ queryKey: ['today'], queryFn: recommended })
+  const list = useInfiniteQuery({ queryKey: ['today'], queryFn: recommended, initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      if (pages.length === 1) return last.next
+      const previous = new Set(pages.slice(0, -1).flatMap(p => p.items.map(item => item.id)))
+      return last.items.some(item => !previous.has(item.id)) ? last.next : undefined
+    } })
+  const items = useMemo(() => [...new Map(list.data?.pages.flatMap(p => p.items.map(item => [item.id, item] as const))).values()], [list.data])
   return <>
     {home && <><h1>{tr('首頁')}</h1><div className="stations">{Object.entries(stations).map(([kind, title]) =>
       <a key={kind} href={'#' + kind} className={'station ' + kind}>
@@ -48,7 +54,8 @@ export function Today({ home = false }: { home?: boolean }) {
       </a>)}</div></>}
     <div className="line"><h2><a href="#today">{tr('今日歌單')} {home && <ChevronRight size={20}/>}</a></h2>
       <button title={tr('更新歌單')} disabled={list.isFetching} onClick={() => list.refetch()}><RefreshCw size={18}/></button></div>
-    {list.data && <Playlists items={list.data}/>}
+    {list.data && <Playlists items={items}/>}
+    {list.hasNextPage && <button className="more" disabled={list.isFetching} onClick={() => list.fetchNextPage()}>{tr('載入更多歌單')}</button>}
     {list.isPending && <div className="grid loading" role="status" aria-label={tr('載入歌單')}>{Array.from({ length: 8 }, (_, i) => <span className="art" key={i}/>)}</div>}
     {list.error && <Feedback error={list.error} retry={list.refetch}/>}
   </>
@@ -131,6 +138,10 @@ export function RecordPage({ kind, id, name, cover }: { kind: string; id: string
 }
 export function ArtistPage({ id, name }: { id: string; name: string }) {
   const tr = useText()
+  const [showAlbums, setShowAlbums] = useState(false)
+  const albums = useInfiniteQuery({ queryKey: ['artist-albums', id], initialPageParam: 0, enabled: showAlbums,
+    queryFn: ({ pageParam, signal }) => api('/catalog/artist-albums/' + id, { offset: pageParam }, undefined, signal),
+    getNextPageParam: last => last.more ? last.next as number : undefined })
   const bio = useQuery({ queryKey: ['artist', id], queryFn: async ({ signal }) => (await api('/singer/detail', { mid: id }, undefined, signal)).singer })
   const q = useInfiniteQuery({ queryKey: ['artist-songs', id], initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => api('/singer/songs', { mid: id, offset: pageParam, limit: 30 }, undefined, signal),
@@ -140,9 +151,17 @@ export function ArtistPage({ id, name }: { id: string; name: string }) {
   return <><header className="detail round"><Cover src={art(id, true)} eager/><div><h1>{tr(text(info?.name) || name)}</h1>
     <small>{tr([info?.foreignName, info?.birthday].filter(Boolean).join(' / '))}</small><Description content={text(info?.desc || info?.wiki)}/>
     {bio.error && <button onClick={() => bio.refetch()}>{tr('重新載入歌手介紹')}</button>}</div></header>
-    <h2>歌曲</h2>{tracks && <TrackSection tracks={tracks}/>}
+    <div className="filters"><button className={showAlbums ? '' : 'active'} aria-pressed={!showAlbums} onClick={() => setShowAlbums(false)}>歌曲</button>
+      <button className={showAlbums ? 'active' : ''} aria-pressed={showAlbums} onClick={() => setShowAlbums(true)}>{tr('專輯')}</button></div>
+    {showAlbums ? <>
+      {!albums.data && <Feedback error={albums.error} retry={albums.refetch}/>}
+      {albums.data && <div className="grid">{albums.data.pages.flatMap(p => p.items).map(album).map(a =>
+        <a className="tile" key={a.mid} href={link('album', a.mid, a.name)}><Cover src={a.cover}/><b>{tr(a.name)}</b><small>{tr(a.artist)}</small></a>)}</div>}
+      {albums.data && !albums.data.pages[0].items.length && <p className="feedback">{tr('目前沒有專輯')}</p>}
+      {albums.hasNextPage && <button className="more" disabled={albums.isFetching} onClick={() => albums.fetchNextPage()}>{tr('載入更多專輯')}</button>}
+    </> : <>{tracks && <TrackSection tracks={tracks}/>}
     {(q.error || q.isPending) && <Feedback error={q.error} retry={q.refetch}/>}
-    {q.hasNextPage && <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>{tr('載入更多歌曲')}</button>}</>
+    {q.hasNextPage && <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>{tr('載入更多歌曲')}</button>}</>}</>
 }
 export function SongPage({ id }: { id: string }) {
   const tr = useText()

@@ -16,7 +16,7 @@ async function readSong(file: File, sidecar?: File): Promise<Song> {
   const cover = pic ? URL.createObjectURL(new Blob([new Uint8Array(pic.data)], { type: pic.format })) : ''
   const src = URL.createObjectURL(file)
   return {
-    mid: src, id: 0, type: 0, name: common.title || basename(file), artists: [{ mid: '', name: common.artist || '未知歌手' }],
+    mid: src, id: 0, name: common.title || basename(file), artists: [{ mid: '', name: common.artist || '未知歌手' }],
     album: { cover, mid: '', name: common.album || '本機音樂', artist: common.artist || '' }, subtitle: '',
     duration: format.duration || 0, published: common.date || '', local: { src, lyric },
   }

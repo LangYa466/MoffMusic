@@ -1,7 +1,7 @@
 export type Artist = { mid: string; name: string }
 export type Album = Artist & { cover: string; artist: string }
 export type Song = {
-  id: number; mid: string; type: number; name: string; album: Album; artists: Artist[]
+  id: number; mid: string; mediaMid?: string; name: string; album: Album; artists: Artist[]
   duration: number; subtitle: string; published: string; local?: { src: string; lyric: string }
 }
 export type Playlist = { id: string; name: string; cover: string; count?: number; owner: string; own: boolean }
@@ -25,7 +25,7 @@ export function art(mid: string, artist = false) {
   return mid ? `https://y.gtimg.cn/music/photo_new/T00${artist ? 1 : 2}R500x500M000${mid}.jpg` : ''
 }
 export function singer(raw: Raw): Artist {
-  return { mid: raw.singer_mid || raw.singermid || raw.mid || raw.singerMID || '',
+  return { mid: raw.singerMID || raw.singerMid || raw.singer_mid || raw.singermid || raw.mid || '',
     name: text(raw.singer_name || raw.singername || raw.name || raw.singerName || raw.title) }
 }
 function artists(item: Raw) {
@@ -35,14 +35,15 @@ function artists(item: Raw) {
 }
 export function album(raw: Raw): Album {
   const a = raw.albumInfo || raw
-  const mid = a.album_mid || a.albummid || a.albumMID || a.mid || ''
+  const mid = a.album_mid || a.albummid || a.albumMID || a.albumMid || a.mid || ''
   return { mid, name: text(a.album_name || a.albumname || a.name || a.title || a.albumName),
-    cover: art(mid) || image(a.pic || a.albumPic), artist: artists(a).map(s => s.name).join('、') || text(a.singerName) }
+    cover: image(a.coverUrl || a.picUrl || a.picurl) || art(mid) || image(a.pic || a.albumPic), artist: artists(a).map(s => s.name).join('、') || text(a.singerName) }
 }
 export function song(raw: Raw): Song {
-  const t = raw.track || raw.songInfo || raw.track_info || raw
-  const record = album(t.album || { mid: t.albummid, name: t.albumname })
-  return { mid: t.songmid || t.mid, id: Number(t.songid || t.id), type: Number(t.songtype ?? t.type ?? 0),
+  const t = raw.songInfo || raw.track || raw.Track || raw.track_info || raw
+  const record = album(t.album || { mid: t.albumMid || t.albummid, name: t.albumName || t.albumname })
+  return { mid: t.mid || t.songmid || t.songMid, id: Number(t.id || t.songid || t.songId),
+    mediaMid: t.file?.media_mid || t.file?.mediaMid || t.strMediaMid,
     name: text(t.songname || t.title || t.name), artists: artists(t), album: record,
     duration: Number(t.interval || t.duration || 0), subtitle: text(t.subtitle || t.subTitle),
     published: text(t.time_public || t.pubtime) }
@@ -67,6 +68,13 @@ export function time(seconds: number) {
 export class LoginRequired extends Error {
   constructor() { super('請登入 QQ 音樂，或重新掃碼更新登入狀態。') }
 }
+export function favoriteRequest({ id, mid, local }: Song, liked: boolean) {
+  if (local || !Number.isSafeInteger(id) || id <= 0 || typeof mid !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(mid)) {
+    throw new Error('缺少有效的 QQ 音樂歌曲識別碼，無法變更喜歡狀態。')
+  }
+  // QQ uses a fixed catalog write code, not the search or playlist result type.
+  return { song: { id, mid, type: 0 }, liked }
+}
 export async function api(path: string, params: Record<string, string | number> = {}, body?: object, signal?: AbortSignal): Promise<Raw> {
   const url = new URL('/api' + path, location.origin)
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value))
@@ -76,6 +84,9 @@ export async function api(path: string, params: Record<string, string | number> 
     body: body ? JSON.stringify(body) : undefined, signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   })
   if (response.status === 401) throw new LoginRequired()
+  if (path === '/user/song/like' && response.status === 400) {
+    throw new Error('QQ 音樂無法核對歌曲資料，請重新搜尋這首歌再試。')
+  }
   if (response.status === 422) throw new Error('QQ 音樂目前沒有提供這項內容。')
   if (path === '/search' && response.status === 502) {
     const failure = await response.json()
@@ -113,23 +124,56 @@ export async function personal(signal: AbortSignal, tid?: string) {
     offset += data.songs.length
   }
 }
-export async function recommended() {
-  const data = await api('/recommend/playlists', { limit: 30 })
-  return (data.playlists as Raw[]).map(p => playlist(p))
+export async function recommended({ pageParam, signal }: { pageParam: number; signal: AbortSignal }) {
+  const data = await api('/recommend/playlists', { limit: 30, offset: pageParam }, undefined, signal)
+  const items = (data.playlists as Raw[]).map(p => playlist(p))
+  return { items, next: items.length && data.more ? pageParam + items.length : undefined }
 }
 export async function station(group: Group, page: number, signal: AbortSignal) {
   const path = { daily: '/user/daily-songs', guess: '/user/guess-you-like', radar: '/recommend/radar' }[group]
   const data = await api(path, group === 'radar' ? { page } : {}, undefined, signal)
   return { tracks: songs(data.songs), more: group === 'guess' || Boolean(data.more) }
 }
+async function catalogTracks(kind: 'album' | 'playlist', id: string, signal: AbortSignal) {
+  const tracks: Song[] = []
+  let offset = 0
+  let first: Raw | undefined
+  while (true) {
+    const page = await api(`/catalog/${kind}/${id}`, { offset }, undefined, signal)
+    first ??= page
+    const batch = songs(page.items)
+    if (batch.length && offset && batch.every((t, i) => t.mid === tracks[tracks.length - batch.length + i]?.mid)) {
+      throw new Error('QQ 音樂重複傳回同一頁歌曲，請重新載入。')
+    }
+    tracks.push(...batch)
+    if (!page.more || page.next <= offset) return { tracks, name: text(first.title), desc: text(first.desc), cover: image(first.cover) }
+    offset = page.next
+  }
+}
 export async function collection(kind: string, id: string, signal: AbortSignal) {
   if (kind === 'own') return { tracks: await personal(signal, id), cover: '', desc: '', name: '' }
-  const isAlbum = kind === 'album'
-  const { response } = isAlbum ? await api('/getAlbumInfo', { albummid: id }, undefined, signal) : await api('/getSongListDetail/' + id, {}, undefined, signal)
-  const info = isAlbum ? response?.data : response?.cdlist?.[0]
-  if (!info) throw new Error('無法取得曲目。請確認內容是否仍公開。')
-  return { tracks: songs(info.list || info.songlist || []), name: text(info.name || info.dissname),
-    cover: isAlbum ? art(id) : image(info.logo), desc: [info.aDate, info.genre, info.desc].map(text).filter(Boolean).join('\n') }
+  if (kind === 'playlist') {
+    try {
+      const list = await catalogTracks('playlist', id, signal)
+      if (list.tracks.length) return list
+    } catch (error) {
+      if (signal.aborted) throw error
+    }
+    // Some curated lists require the SDK's authenticated AI playlist reader.
+    const { response } = await api('/getSongListDetail/' + id, {}, undefined, signal)
+    const info = response?.cdlist?.[0]
+    if (!info) throw new Error('無法取得曲目。請確認內容是否仍公開。')
+    return { tracks: songs(info.songlist || []), name: text(info.dissname), cover: image(info.logo), desc: text(info.desc) }
+  }
+  const [list, details] = await Promise.allSettled([
+    catalogTracks('album', id, signal), api('/getAlbumInfo', { albummid: id }, undefined, signal),
+  ])
+  signal.throwIfAborted()
+  const info = details.status === 'fulfilled' ? details.value.response?.data : undefined
+  if (list.status === 'rejected' && !info?.list?.length) throw list.reason
+  const tracks = list.status === 'fulfilled' && list.value.tracks.length ? list.value.tracks : songs(info?.list || [])
+  return { tracks, name: text(info?.name) || tracks[0]?.album.name || '', cover: art(id),
+    desc: [info?.aDate, info?.genre, info?.desc].map(text).filter(Boolean).join('\n') }
 }
 export async function trackInfo(mid: string) {
   const data = (await api('/getSongInfo/' + mid)).response?.songinfo?.data
@@ -143,7 +187,9 @@ export async function trackInfo(mid: string) {
 }
 export async function stream(track: Song, signal: AbortSignal, quality: string) {
   if (track.local) return track.local.src
-  const result = await api('/getMusicPlay/' + track.mid, { quality }, undefined, signal)
+  const result = await api('/getMusicPlay/' + track.mid, {
+    quality, ...(track.mediaMid && { mediaId: track.mediaMid }),
+  }, undefined, signal)
   const entry = result.data?.playUrl?.[track.mid]
   if (!entry?.url) throw new Error('QQ 音樂未提供播放連結。請確認會員權限與地區限制。')
   return image(entry.url)

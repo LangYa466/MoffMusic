@@ -2,9 +2,35 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { moveAt, removeAt, step } from '../src/queue.ts'
 import { parseLyrics } from '../src/lyrics.ts'
-import { playlist, song, time } from '../src/catalog.ts'
+import { favoriteRequest, playlist, song, time } from '../src/catalog.ts'
 
 const q = { tracks: ['first', 'second', 'third'], index: 2, history: [], mode: '列表循環' }
+test('favorite and unfavorite use the catalog write code for search, playlist and legacy songs', () => {
+  for (const raw of [
+    { id: 718475, mid: '0027oMO61wWi55', type: 1 },
+    { id: 618541950, mid: '001Byfpa2ZHg5G', type: 13 },
+    { songid: '102174489', songmid: '003S1hgM2asCye', songtype: 0 },
+    { songId: 102174489, songMid: '003S1hgM2asCye' },
+  ]) {
+    for (const liked of [true, false]) {
+      assert.deepEqual(favoriteRequest(song(raw), liked), {
+        song: { id: Number(raw.id ?? raw.songid ?? raw.songId), mid: raw.mid ?? raw.songmid ?? raw.songMid, type: 0 }, liked,
+      })
+    }
+  }
+})
+test('favorite rejects local or incomplete song identities before a write', () => {
+  for (const raw of [{ mid: 'abc' }, { id: 1 }, { id: 1, mid: '' }, { id: 0, mid: 'abc' }, { id: 4, mid: 'bad mid' }]) {
+    assert.throws(() => favoriteRequest(song(raw), true), /識別碼/)
+  }
+  assert.throws(() => favoriteRequest({ ...song({ id: 4, mid: 'abc' }), local: {} }, false), /識別碼/)
+})
+test('wrapped QQ tracks preserve the distinct song and media IDs', () => {
+  const t = song({ Track: { mid: 'TrackMid', id: 42, file: { media_mid: 'FileMid' }, singer: [{ singerMid: 'SingerMid', singerName: 'Artist' }] } })
+  assert.equal(t.mediaMid, 'FileMid')
+  assert.equal(t.artists[0].mid, 'SingerMid')
+  assert.equal(favoriteRequest(t, true).song.mid, 'TrackMid')
+})
 test('queue boundaries, manual skips and single-track repeat', () => {
   assert.equal(step(q, 1, true).index, 0)
   assert.equal(step({ ...q, index: 0 }, -1).index, 2)

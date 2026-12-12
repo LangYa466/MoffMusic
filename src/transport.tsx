@@ -35,11 +35,11 @@ function PlayerMessage() {
   const login = usePlayer(s => s.panel === 'login')
   useEffect(() => {
     if (!notice) return
-    const id = setTimeout(() => usePlayer.setState({ notice: '' }), 2200)
+    const id = setTimeout(() => usePlayer.setState({ notice: '' }), 3200)
     return () => clearTimeout(id)
   }, [notice])
   if (login || (!error && !notice)) return null
-  return <div className="error" role={error ? 'alert' : 'status'}>{tr(error || notice)}
+  return <div className="error" key={error || notice} role={error ? 'alert' : 'status'}>{tr(error || notice)}
     {error && <button title={tr('關閉訊息')} onClick={() => usePlayer.setState({ error: '' })}><X size={18}/></button>}</div>
 }
 function Controls() {
@@ -91,7 +91,7 @@ export function LyricsPage({ track }: { track: Song }) {
     {artwork && track.album.cover && <div className="ambient" aria-hidden="true"><img key={track.album.cover} src={track.album.cover} alt=""/></div>}
     <button className="close" title={tr(showLyrics ? '收起歌詞' : '收起播放器')} onClick={() => usePlayer.setState({ panel: '' })}><ChevronDown size={26}/></button>
     <div className="stage-tools"><button onClick={() => useSettings.setState({ tab: 'lyrics' })}>{tr('歌詞設定')}</button></div>
-    <div className="deck"><div className={playing ? 'sleeve playing' : 'sleeve'}><Cover src={track.album.cover} eager/></div>
+    <div className="deck"><div className={playing ? 'sleeve playing' : 'sleeve'}><Cover key={track.album.cover} src={track.album.cover} eager/></div>
       <div className="metadata"><div><a href={link('song', track.mid, track.name)}>{tr(track.name)}</a>
         <Artists list={track.artists}/></div><Like track={track}/></div>
       <Progress/><Controls/><Volume/>
@@ -135,7 +135,7 @@ export function SidePlayer() {
   }, [])
   if (!rail) return null
   const close = () => usePlayer.setState({ rail: '' })
-  return <section className={'rail ' + rail} aria-label={tr(rail === 'queue' ? '播放列表' : '歌詞')}>
+  return <section key={rail} className={'rail ' + rail} aria-label={tr(rail === 'queue' ? '播放列表' : '歌詞')}>
     {rail === 'queue' ? <QueueContents close={close}/> : track && <>
       <div className="line"><h2>{tr('歌詞')}</h2>
         <button title={tr('全螢幕歌詞')} onClick={() => usePlayer.setState({ panel: 'lyrics' })}><Maximize2 size={17}/></button>
@@ -153,7 +153,7 @@ export function Transport() {
   return <><footer>
     <Controls/>
     <div className="now">
-      <button disabled={!track} title={tr('播放中')} onClick={expand}><Cover src={track?.album.cover || ''} eager/></button>
+      <button disabled={!track} title={tr('播放中')} onClick={expand}><Cover key={track?.album.cover} src={track?.album.cover || ''} eager/></button>
       <div className="track-name">{track ? <><button className="now-title" onClick={expand}>{tr(track.name)}</button>
         {loading ? <small>{tr('載入中…')}</small> : <div className="now-info"><Artists list={track.artists}/>
           {track.album.mid && <a href={link('album', track.album.mid, track.album.name)}> — {tr(track.album.name)}</a>}</div>}</> : tr('尚未播放')}
