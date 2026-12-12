@@ -91,7 +91,7 @@ async function launch() {
     })
     app.once('will-quit', player.dispose)
   }
-  const checkUpdates = setupUpdates(contents, origin, offscreen)
+  const checkUpdates = setupUpdates(contents, origin, smoke)
   contents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== origin) event.preventDefault()
   })

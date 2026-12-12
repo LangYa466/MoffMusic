@@ -7,6 +7,7 @@ npmRebuild: false
 files:
   - desktop.mjs
   - updates.mjs
+  - release-info.mjs
   - mpris.mjs
   - preload.cjs
   - server.mjs

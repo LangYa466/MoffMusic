@@ -108,8 +108,8 @@ function LyricsSettings() {
   </>
 }
 type UpdateState = {
-  version: string; enabled: boolean; next: string; percent: number
-  status: 'manual' | 'idle' | 'checking' | 'current' | 'downloading' | 'ready' | 'error'
+  version: string; enabled: boolean; supported: boolean; next: string; percent: number
+  status: 'available' | 'idle' | 'checking' | 'current' | 'downloading' | 'ready' | 'error'
 }
 declare global {
   interface Window {
@@ -121,32 +121,69 @@ declare global {
     }
   }
 }
-function Updates() {
-  const tr = useText()
-  const client = window.desktopUpdates
+function useUpdateState() {
   const [state, setState] = useState<UpdateState>()
   useEffect(() => {
+    const client = window.desktopUpdates
     if (!client) return
-    const unsubscribe = client.subscribe(setState)
-    void client.read().then(setState)
-    return unsubscribe
-  }, [client])
-  if (!client || !state) return null
-  const message = {
-    manual: '請透過套件管理員或 GitHub Releases 更新。',
-    idle: state.enabled ? '啟動時與每六小時檢查正式版。' : '已關閉背景檢查。',
+    let waiting = true
+    const unsubscribe = client.subscribe(value => {
+      waiting = false
+      setState(value)
+    })
+    void client.read().then(value => { if (waiting) setState(value) })
+    return () => { waiting = false; unsubscribe() }
+  }, [])
+  return state
+}
+const releases = 'https://github.com/LangYa466/MoffMusic/releases'
+function updateMessage(state: UpdateState) {
+  return {
+    available: `可以下載 MoffMusic ${state.next}。請選擇適合這台電腦的安裝檔。`,
+    idle: '啟動時與每六小時檢查正式版。',
     checking: '正在檢查更新…', current: '已是最新版本。',
-    downloading: `正在下載 ${state.next}，${state.percent}%`,
+    downloading: `正在背景下載 ${state.next}（${state.percent}%）。下載完成後，正常退出時會套用更新。`,
     ready: `${state.next} 已下載，正常退出後會套用更新。`,
     error: '無法完成更新，請檢查網路或前往 GitHub Releases。',
   }[state.status]
+}
+export function UpdateNotice({ blocked }: { blocked: boolean }) {
+  const tr = useText()
+  const state = useUpdateState()
+  const [dismissed, setDismissed] = useState('')
+  const ref = useRef<HTMLDialogElement>(null)
+  const visible = !blocked && !!state?.next && state.next !== dismissed && ['available', 'downloading', 'ready'].includes(state.status)
+  useEffect(() => {
+    if (!visible) return
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [visible])
+  if (!visible || !state) return null
+  const dismiss = () => setDismissed(state.next)
+  return <dialog ref={ref} className="update-notice" aria-labelledby="update-title" onCancel={dismiss}>
+    <img src="/note.svg" width="56" height="56" alt=""/>
+    <h2 id="update-title">{tr('發現新版本')}</h2>
+    <small>MoffMusic {state.version} → {state.next}</small>
+    <p>{tr(updateMessage(state))}</p>
+    {state.status === 'downloading' && <progress value={state.percent} max={100} aria-label={tr('下載進度')}/>}
+    <div><button onClick={dismiss}>{tr('稍後再說')}</button>
+      <a className="accent" href={`${releases}/tag/v${state.next}`} target="_blank" rel="noreferrer" onClick={dismiss}>
+        {tr(state.status === 'available' ? '前往下載' : '查看更新內容')}</a></div>
+  </dialog>
+}
+function Updates() {
+  const tr = useText()
+  const client = window.desktopUpdates
+  const state = useUpdateState()
+  if (!client || !state) return null
   return <div className="updates">
     <div className="setting"><strong>MoffMusic {state.version}</strong>
-      {state.status !== 'manual' && <button disabled={['checking', 'downloading', 'ready'].includes(state.status)}
-        onClick={() => client.check()}>{tr('檢查更新')}</button>}
+      {state.status === 'available' ? <a href={`${releases}/tag/v${state.next}`} target="_blank" rel="noreferrer">{tr('前往下載')}</a> :
+        <button disabled={['checking', 'downloading', 'ready'].includes(state.status)} onClick={() => client.check()}>{tr('檢查更新')}</button>}
     </div>
-    {state.status !== 'manual' && <Switch label="自動下載更新" checked={state.enabled} change={value => void client.enable(value)}/>}
-    <small role="status">{tr(message)}</small>
+    {state.supported && <Switch label="自動下載更新" checked={state.enabled} change={value => void client.enable(value)}/>}
+    <small role="status">{tr(updateMessage(state))}</small>
   </div>
 }
 function Appearance() {

@@ -9,7 +9,7 @@ import { LocalMusic } from './features'
 import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
 import { Cover, FavoritesProvider, Feedback, LoginButton, playlistLink, useAccount } from './shared'
 import { LyricsPage, Modal, QueuePanel, SidePlayer, Transport } from './transport'
-import { Settings, useSettings } from './settings'
+import { Settings, UpdateNotice, useSettings } from './settings'
 import { useLanguage, useText, changeLanguage } from './language'
 import { usePreferences } from './preferences'
 import { Welcome, useGuide } from './welcome'
@@ -185,7 +185,7 @@ function App() {
     }
     const keyboard = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setNav(false)
-      if (e.isComposing || e.altKey || useSettings.getState().tab || useGuide.getState().open) return
+      if (e.isComposing || e.altKey || useSettings.getState().tab || useGuide.getState().open || document.querySelector('.update-notice[open]')) return
       if (e.key === 'Escape' && !usePlayer.getState().panel && !document.querySelector(':popover-open')) usePlayer.setState({ rail: '' })
       if ((e.ctrlKey || e.metaKey) && e.key === ',' && usePlayer.getState().panel !== 'login') {
         e.preventDefault()
@@ -264,6 +264,7 @@ function App() {
     {panel === 'login' && <Login/>}
     {tab && <Settings tab={tab}/>}
     {guide && <Welcome/>}
+    <UpdateNotice blocked={guide || !!tab || !!panel}/>
   </>
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={cache}><FavoritesProvider><App/></FavoritesProvider></QueryClientProvider>)
