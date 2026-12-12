@@ -1,0 +1,94 @@
+.preferences-link { color: var(--muted); background: var(--shelf); border-radius: 50%; width: 37px; height: 37px }
+.preferences { width: min(530px,calc(100vw - 24px)); max-width: none; max-height: min(820px,94dvh); padding: 0; border: 1px solid var(--separator); background: var(--paper) }
+.preferences::backdrop { backdrop-filter: blur(6px); background: #08081266 }
+.preference-body { padding: 20px 26px 18px }
+.preferences header,.settings-end,.setting,.sections,.preset-list { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+.preferences header h2 { margin: 0; font-size: 24px }
+.preferences header button { color: var(--muted); background: var(--shelf); border-radius: 50% }
+.sections { background: var(--shelf); border-radius: 12px; padding: 4px; gap: 2px; margin: 18px 0 }
+.sections button { font-size: 14px; flex: 1; padding: 9px 3px; color: var(--muted) }
+.sections [aria-pressed=true] { color: var(--ink); font-weight: 600; background: var(--paper); box-shadow: 0 1px 5px var(--shadow) }
+.sections [aria-pressed=true] svg { color: var(--berry) }
+.preferences section { min-height: 300px }
+.setting { min-height: 54px; font-size: 15px; font-weight: 500 }
+.setting + .setting { border-top: 1px solid var(--separator) }
+.setting select { background: var(--shelf); padding: 8px 12px; border: none; border-radius: 9px; font: inherit; color: var(--ink); max-width: 60% }
+.preferences small { display: block; padding: 3px 0 10px; line-height: 1.6 }
+.themes { margin: 0 0 10px; padding: 0 0 16px; border: 0; border-bottom: 1px solid var(--separator); min-width: 0 }
+.themes legend { font-weight: 600; margin-bottom: 12px; padding: 0 }
+.themes > div { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px }
+.themes button { flex-direction: column; font-size: 13px; gap: 9px; padding: 4px; color: var(--muted) }
+.themes button > span:last-child { display: flex; align-items: center; gap: 4px }
+.themes [aria-pressed=true] { color: var(--berry); font-weight: 600 }
+.sample { width: 100%; aspect-ratio: 1.85; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: flex-end; gap: 4%; border-radius: 8px; background: var(--preview); box-shadow: inset 0 0 0 1px #80808044; padding: 0 8% }
+.sample:before { position: absolute; inset: 0 76% 0 0; content: ''; background: #88889436 }
+.sample:after { position: absolute; content: ''; inset: 78% 12% 8% 34%; background: #89899140; border-radius: 9px }
+.sample.light { --preview: #fff }
+.sample.dark { --preview: #252528 }
+.sample.system { --preview: linear-gradient(115deg,#fff 50%,#252528 50%) }
+.sample i { width: 21%; aspect-ratio: 1; border-radius: 16%; background: #d34861 }
+.sample i:nth-child(2) { background: #8479c3 }
+.sample i:nth-child(3) { background: #348b85 }
+.themes [aria-pressed=true] .sample { outline: 2px solid var(--berry); outline-offset: 2px }
+.setting input[role=switch] { appearance: none; width: 42px; height: 25px; padding: 3px; margin: 0; border-radius: 20px; background: #88889465; transition: background-color var(--quick) ease; cursor: pointer }
+.setting input[role=switch]::before { display: block; width: 19px; height: 19px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #1113; content: ''; transition: transform var(--quick) var(--ease-surface) }
+.setting input[role=switch]:checked { background: var(--key) }
+.setting input[role=switch]:checked::before { transform: translateX(17px) }
+.range { display: grid; grid-template-columns: 100px minmax(0,1fr) 75px }
+.range output { font-size: 13px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums }
+.preferences input[type=range] { color: var(--berry) }
+.preferences input[type=range]::-webkit-slider-thumb { width: 15px; height: 15px; background: light-dark(white,#fafafa); box-shadow: 0 1px 4px #0004,0 0 0 1px #0001 }
+.preset-list { flex-wrap: wrap; justify-content: flex-start; gap: 7px }
+.preset-list button { font-size: 14px; border: 1px solid var(--separator); border-radius: 18px; padding: 6px 12px }
+.preset-list [aria-pressed=true] { background: color-mix(in srgb,var(--berry) 13%, transparent); color: var(--berry); border-color: transparent; font-weight: 600 }
+.equalizer { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); background: var(--shelf); padding: 14px 8px; border-radius: 14px; margin: 18px 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted) }
+.equalizer label { display: flex; flex-direction: column; align-items: center; gap: 9px }
+.equalizer output { font-weight: 600; color: var(--ink) }
+.equalizer input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 26px; height: clamp(88px,17dvh,148px); border-width: 0 11px; margin: 0; touch-action: none; background: linear-gradient(to bottom,transparent 48.8%,var(--berry) 48.8% 51.2%,transparent 51.2%),#86869150; background-clip: padding-box }
+.equalizer input[type=range]::-webkit-slider-thumb { background: var(--berry); box-shadow: 0 0 0 3px var(--shelf); width: 14px; height: 14px }
+.settings-end { border-top: 1px solid var(--separator); margin-top: 12px; padding-top: 14px }
+.settings-end button:first-child { color: var(--muted); font-size: 14px }
+.language-field { isolation: isolate; display: inline-flex; align-items: center; gap: 8px; position: relative; background: var(--shelf); border-radius: 10px; padding: 10px; font-size: 14px }
+.language-field select { cursor: pointer; position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; opacity: 0; z-index: 1 }
+.language-field:focus-within { outline: 3px solid var(--focus) }
+.language-field .flag { width: 24px; height: 16px; border-radius: 3px; stroke: none; box-shadow: 0 0 0 1px var(--separator) }
+.language-field svg:last-child { transform: rotate(90deg); color: var(--muted) }
+.about-links { display: flex; justify-content: space-between; align-items: center; color: var(--berry); font-size: 14px; margin-top: 6px }
+.about-links button { padding-inline: 0 }
+.welcome { padding: 0; width: min(510px,94vw); max-height: 94dvh; border-radius: 24px }
+.welcome .close { color: white; background: #0003; border-radius: 50% }
+.guide-art { display: grid; grid-template-rows: minmax(0,1fr); place-items: center; height: clamp(132px,25dvh,214px); isolation: isolate; background: #602440; overflow: hidden }
+.vinyl,.guide-sleeve { grid-area: 1/1; height: 77%; aspect-ratio: 1; box-shadow: 0 12px 25px #25001655 }
+.vinyl { border-radius: 50%; transform: translateX(28%); background: radial-gradient(circle,#220e11 3%,#ffba81 3.5% 18%,#cc663e 18.5% 19%,transparent 19.5%),repeating-radial-gradient(#fff1 0 1px,transparent 1px 3px),conic-gradient(#161519,#3e3545,#161519,#261f29,#131313,#49414b,#161519) }
+.guide-sleeve { transform: translateX(-25%) rotate(-6deg); display: grid; place-items: center; border-radius: 4%; background: repeating-linear-gradient(115deg,#ff896b 0 6%,#f65250 6% 12%) }
+.guide-sleeve img { width: 48%; border-radius: 26%; box-shadow: 0 5px 18px #69052642 }
+.guide-text { padding: 26px 32px 22px }
+.guide-text h1 { font-size: clamp(23px,4vw,28px); margin-bottom: 15px; outline: none }
+.guide-text p,.guide-text small { color: var(--muted); line-height: 1.6 }
+.guide-text small { display: block; margin-top: 6px; font-weight: 400 }
+.guide-text .setting { margin-block: 20px }
+.guide-nav { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; margin-top: 24px }
+.guide-nav button:first-child { justify-self: start; color: var(--muted) }
+.guide-nav button:last-child { justify-self: end; min-width: 95px }
+.guide-nav i { display: inline-block; width: 7px; height: 7px; background: var(--selection); border-radius: 50%; margin: 0 3px }
+.guide-nav .on { background: var(--berry) }
+.choice { display: flex; width: 100%; gap: 14px; text-align: left; padding: 14px; margin: 12px 0; background: var(--shelf); border-radius: 12px; font-weight: 600 }
+.choice svg:last-child { margin-left: auto; width: 16px; color: var(--muted) }
+.guide-tips { list-style: none; padding: 0; font-size: 14px }
+.guide-tips li { display: flex; gap: 12px; align-items: center; padding: 9px 0 }
+.choice svg:first-child,.guide-tips svg { color: var(--berry); width: 21px }
+.welcome::backdrop { backdrop-filter: blur(12px); background: #18131e6b }
+@media (max-width: 560px) {
+  .guide-text { padding: 20px }
+  .guide-nav .accent { padding-inline: 10px }
+  .language-field { font-size: 13px; gap: 4px }
+  .preferences { margin: auto 0 0; width: 100%; max-height: 94dvh; border-radius: 22px 22px 0 0 }
+  .preference-body { padding: 16px 16px calc(15px + env(safe-area-inset-bottom)) }
+  .sections { margin: 14px 0 }
+  .sections button { gap: 5px; font-size: 13px }
+  .range { grid-template-columns: 80px minmax(0,1fr) 66px; gap: 7px }
+  .setting { font-size: 14px }
+  .setting select { font-size: 16px }
+  .preset-list button { padding: 8px 10px; font-size: 13px }
+  .equalizer { padding-inline: 4px }
+}

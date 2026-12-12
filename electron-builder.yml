@@ -1,0 +1,74 @@
+appId: io.langya.moffmusic
+productName: MoffMusic
+directories:
+  output: release
+asar: true
+npmRebuild: false
+files:
+  - desktop.mjs
+  - server.mjs
+  - package.json
+  - dist/**/*
+  - build/icon.png
+extraResources:
+  - from: licenses
+    to: licenses
+  - from: LICENSE
+    to: licenses/MIT.txt
+  - from: THIRD_PARTY_NOTICES.md
+    to: licenses/THIRD_PARTY_NOTICES.md
+  - from: build/dependencies.txt
+    to: licenses/dependencies.txt
+artifactName: MoffMusic-${version}-${os}-${arch}.${ext}
+linux:
+  executableName: moffmusic
+  syncDesktopName: true
+  icon: build/icon.png
+  category: AudioVideo
+  synopsis: Desktop music player with synchronized lyrics
+  maintainer: LangYa466 <langya466@gmail.com>
+  target:
+    - AppImage
+    - deb
+    - rpm
+  desktop:
+    entry:
+      StartupWMClass: moffmusic
+      Categories: AudioVideo;Audio;Player;
+      Keywords: Music;Lyrics;QQ Music;Audio;
+deb:
+  artifactName: MoffMusic-${version}-linux-amd64.deb
+  depends:
+    - libgtk-3-0 | libgtk-3-0t64
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - libasound2 | libasound2t64
+    - libgbm1
+    - libx11-6
+    - libxkbcommon0
+    - libatk-bridge2.0-0 | libatk-bridge2.0-0t64
+    - xdg-utils
+rpm:
+  artifactName: MoffMusic-${version}-linux-x86_64.rpm
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - alsa-lib
+    - mesa-libgbm
+    - libXScrnSaver
+    - libXtst
+    - libxkbcommon
+    - xdg-utils
+win:
+  icon: build/icon.ico
+  target: nsis
+nsis:
+  artifactName: MoffMusic-${version}-windows-x64-setup.exe
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createStartMenuShortcut: true
+  createDesktopShortcut: always
+  deleteAppDataOnUninstall: false

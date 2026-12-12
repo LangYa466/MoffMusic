@@ -1,0 +1,83 @@
+name: Desktop release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: windows-2022
+            platform: win
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check release version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node -e "require('node:assert/strict').equal(process.env.GITHUB_REF_NAME, 'v' + require('./package.json').version)"
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools libcrypt1 libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+      - run: npm ci
+      - run: npx --no-install install-electron
+      - run: npm test
+      - run: npm run dist:${{ matrix.platform }}
+      - name: Test packaged Linux desktop without a display
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/desktop-smoke.mjs release/linux-unpacked/moffmusic
+          dpkg-deb --info release/*.deb
+          rpm -qip release/*.rpm
+          npm run source
+      - name: Test packaged Windows desktop without showing a window
+        if: runner.os == 'Windows'
+        run: node scripts/desktop-smoke.mjs release/win-unpacked/MoffMusic.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moffmusic-${{ matrix.platform }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.rpm
+            release/*.exe
+            release/*-source.tar.gz
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: moffmusic-*
+          merge-multiple: true
+          path: release
+      - name: Publish desktop installers and corresponding source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          version=${GITHUB_REF_NAME#v}
+          sha256sum "MoffMusic-$version-linux-x64.AppImage" "MoffMusic-$version-linux-amd64.deb" \
+            "MoffMusic-$version-linux-x86_64.rpm" "MoffMusic-$version-windows-x64-setup.exe" \
+            "MoffMusic-$version-source.tar.gz" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "MoffMusic $GITHUB_REF_NAME" --generate-notes \
+            --notes 'Linux x64: Fedora (RPM), Debian / Ubuntu (DEB), AppImage. Windows x64: NSIS installer. Unsigned binaries. The source archive includes AMLL; the integrated application is distributed under AGPL-3.0-only.' \
+            ./*.AppImage ./*.deb ./*.rpm ./*.exe ./*-source.tar.gz SHA256SUMS

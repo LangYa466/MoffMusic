@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.auth-state/
+.env*
+test-results/
+release/
+build/dependencies.txt
+*.log

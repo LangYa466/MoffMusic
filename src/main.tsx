@@ -1,0 +1,257 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ChevronLeft, CircleUserRound, FolderOpen, PanelLeft, Settings as SettingsIcon, X } from 'lucide-react'
+import { Glyph, type SymbolName } from './icons'
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { api, categories, stations, type Category, type Group } from './catalog'
+import { ArtistPage, Library, Radio, RecordPage, SearchBar, SearchPage, SongPage, Today, useLists } from './pages'
+import { LocalMusic } from './features'
+import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
+import { Cover, FavoritesProvider, Feedback, LoginButton, playlistLink, useAccount } from './shared'
+import { LyricsPage, Modal, QueuePanel, SidePlayer, Transport } from './transport'
+import { Settings, useSettings } from './settings'
+import { useLanguage, useText, changeLanguage } from './language'
+import { usePreferences } from './preferences'
+import { Welcome, useGuide } from './welcome'
+import './style.css'
+import './settings.css'
+
+const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } } })
+const channels = { qqmusic: 'QQ 音樂', qq: 'QQ', wechat: '微信' }
+function Login() {
+  const tr = useText()
+  const [channel, setChannel] = useState<keyof typeof channels>('qqmusic')
+  const [attempt, setAttempt] = useState(0)
+  const [qr, setQr] = useState('')
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    let active = true
+    let key = ''
+    let timer: number
+    setQr('')
+    setMessage('正在取得 QR Code…')
+    function failed() {
+      if (active) setMessage('無法連線到 QQ 音樂，請更新或切換登入方式。')
+    }
+    async function check() {
+      const { code } = await api('/login/qr/check', { key })
+      if (!active) return
+      if (code === 803) {
+        key = ''
+        await cache.resetQueries({ queryKey: ['account'] })
+        void cache.invalidateQueries({ predicate: q => q.queryKey[0] !== 'account' })
+        loginComplete()
+      } else if (code === 801 || code === 802) {
+        if (code === 802) setMessage('請在手機上確認登入')
+        timer = window.setTimeout(() => check().catch(failed), 1800)
+      } else {
+        setQr('')
+        setMessage('QR Code 已失效，請更新。')
+      }
+    }
+    async function begin() {
+      const result = await api('/login/qr/key', { channel })
+      key = result.data.unikey
+      if (!active) return api('/login/qr/cancel', { key })
+      const data = await api('/login/qr/create', { key })
+      if (!active) return
+      setQr(data.data.qrimg)
+      setMessage(`請使用${channels[channel]}掃碼登入`)
+      timer = window.setTimeout(() => check().catch(failed), 1600)
+    }
+    void begin().catch(failed)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      if (key) void api('/login/qr/cancel', { key }).catch(() => undefined)
+    }
+  }, [channel, attempt])
+  return <Modal className="login" name={tr('登入 QQ 音樂')}><button className="close" title={tr('關閉登入')} onClick={() => usePlayer.setState({ panel: '' })}><X/></button>
+    <h2>{tr('登入 QQ 音樂')}</h2><div className="filters">{(Object.keys(channels) as (keyof typeof channels)[]).map(c =>
+      <button key={c} className={channel === c ? 'active' : ''} onClick={() => setChannel(c)}>{tr(channels[c])}</button>)}</div>
+    {qr && <img src={qr} alt={tr('登入 QR Code')}/>}<p role="status">{tr(message)}</p>
+    <button onClick={() => setAttempt(n => n + 1)}>{tr('更新 QR Code')}</button>
+    <small>{tr('登入會保留在此瀏覽器，直到登出或 QQ 音樂授權到期。')}</small></Modal>
+}
+function Page({ kind, params }: { kind: string; params: URLSearchParams }) {
+  const id = params.get('id') || ''
+  const name = params.get('name') || ''
+  if (Object.hasOwn(stations, kind)) return <Radio group={kind as Group}/>
+  switch (kind) {
+    case 'local': return <Suspense fallback={<Feedback error={null}/>}><LocalMusic/></Suspense>
+    case 'today': return <Today/>
+    case 'library': case 'likes': return <Library liked={kind === 'likes'}/>
+    case 'collection': return <LibraryIndex/>
+    case 'playlist': case 'own': case 'album': return <RecordPage kind={kind} id={id} name={name} cover={params.get('cover') || ''}/>
+    case 'song': return <SongPage id={id}/>
+    case 'artist': return <ArtistPage id={id} name={name}/>
+    case 'search': {
+      const type = params.get('type') || ''
+      return <SearchPage keyword={params.get('keyword') || ''} category={Object.hasOwn(categories, type) ? type as Category : 'song'}/>
+    }
+    default: return <Today home/>
+  }
+}
+const destinations: [string, string, SymbolName][] = [
+  ['home', '首頁', 'home'], ['today', '新發現', 'browse'], ['radar', '雷達', 'radio'],
+  ['collection', '資料庫', 'library'], ['search', '搜尋', 'search'],
+]
+function LibraryIndex() {
+  const tr = useText()
+  return <><h1>{tr('資料庫')}</h1><div className="library-index">
+    <a href="#likes"><Glyph name="favorite"/>{tr('我喜歡')}</a>
+    <a href="#library"><Glyph name="playlist"/>{tr('我的歌單')}</a>
+    <a href="#local"><FolderOpen size={20}/>{tr('本機音樂')}</a>
+  </div></>
+}
+function App() {
+  const tr = useText()
+  const failed = useLanguage(s => s.failed)
+  const tab = useSettings(s => s.tab)
+  const guide = useGuide(s => s.open)
+  const [hash, setHash] = useState(location.hash)
+  const [nav, setNav] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('moff.sidebar') === 'hidden')
+  const main = useRef<HTMLElement>(null)
+  const scrollPositions = useRef(new Map<string, number>())
+  const previousPage = useRef(location.hash)
+  const depth = useRef(0)
+  const [kind = '', query] = hash.slice(1).split('?')
+  const params = new URLSearchParams(query)
+  const account = useAccount()
+  const lists = useLists()
+  const track = usePlayer(s => s.panel === 'lyrics' || s.panel === 'now' ? s.tracks[s.index] : undefined)
+  const currentTab = ['library', 'local', 'likes', 'own'].includes(kind) ? 'collection' : kind || 'home'
+  useEffect(() => {
+    if (kind === 'search' && !query) main.current?.querySelector<HTMLInputElement>('.search input')?.focus()
+  }, [kind, query])
+  const panel = usePlayer(s => s.panel)
+  useEffect(() => {
+    if (!account.data) return
+    async function refresh() {
+      try {
+        await api('/login/refresh', {}, {})
+      } catch {
+        await cache.invalidateQueries({ queryKey: ['account'] })
+      }
+    }
+    void refresh()
+    const timer = setInterval(refresh, 3 * 60 * 60 * 1000)
+    return () => clearInterval(timer)
+  }, [!!account.data])
+  useLayoutEffect(() => {
+    const element = main.current!
+    const top = scrollPositions.current.get(hash) || 0
+    element.scrollTop = top
+    if (element.scrollTop === top) return
+    const observer = new ResizeObserver(() => {
+      element.scrollTop = top
+      if (element.scrollTop === top) observer.disconnect()
+    })
+    observer.observe(element.querySelector('article')!)
+    const stop = () => observer.disconnect()
+    element.addEventListener('wheel', stop, { once: true })
+    element.addEventListener('touchstart', stop, { once: true })
+    return () => {
+      stop()
+      element.removeEventListener('wheel', stop)
+      element.removeEventListener('touchstart', stop)
+    }
+  }, [hash])
+  useEffect(() => {
+    history.replaceState({ depth: 0 }, '')
+    const navigate = () => {
+      const positions = scrollPositions.current
+      positions.set(previousPage.current, main.current!.scrollTop)
+      if (positions.size > 48) positions.delete(positions.keys().next().value!)
+      previousPage.current = location.hash
+      depth.current = history.state?.depth ?? depth.current + 1
+      history.replaceState({ depth: depth.current }, '')
+      setHash(location.hash)
+      setNav(false)
+      usePlayer.setState({ panel: '' })
+    }
+    const keyboard = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNav(false)
+      if (e.isComposing || e.altKey || useSettings.getState().tab || useGuide.getState().open) return
+      if (e.key === 'Escape' && !usePlayer.getState().panel && !document.querySelector(':popover-open')) usePlayer.setState({ rail: '' })
+      if ((e.ctrlKey || e.metaKey) && e.key === ',' && usePlayer.getState().panel !== 'login') {
+        e.preventDefault()
+        useSettings.setState({ tab: 'appearance' })
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !usePlayer.getState().panel) {
+        e.preventDefault()
+        main.current?.querySelector<HTMLInputElement>('.search input')?.select()
+        return
+      }
+      if (!usePreferences.getState().mediaKeys || (e.target as Element).closest('input,select,textarea,[contenteditable]') || usePlayer.getState().panel === 'login') return
+      if (e.code === 'Space' && !e.repeat && !(e.target as Element).closest('button,a')) {
+        e.preventDefault()
+        toggle()
+      }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        const direction = e.key === 'ArrowRight' ? 1 : -1
+        if (e.ctrlKey || e.metaKey) skip(direction)
+        else seek(usePlayer.getState().position + 5 * direction)
+      }
+    }
+    window.addEventListener('hashchange', navigate)
+    window.addEventListener('keydown', keyboard)
+    return () => {
+      window.removeEventListener('hashchange', navigate)
+      window.removeEventListener('keydown', keyboard)
+    }
+  }, [])
+  async function logout() {
+    await api('/logout')
+    void play([], -1)
+    location.hash = 'home'
+    cache.setQueryData(['account'], null)
+    cache.removeQueries({ predicate: q => q.queryKey[0] !== 'account' })
+    await cache.invalidateQueries({ queryKey: ['account'] })
+  }
+  return <>
+    {nav && <button className="shade" aria-label={tr('關閉導覽')} onClick={() => setNav(false)}/>}
+    <aside className={`${nav ? 'visible' : ''} ${collapsed ? 'collapsed' : ''}`}>
+      <a className="brand" href="#home" onClick={() => setNav(false)}><img src="/note.svg" alt=""/>MoffMusic</a>
+      <nav onClick={() => setNav(false)}>
+        <a href="#search" className={kind === 'search' ? 'selected' : ''}><Glyph name="search"/>{tr('搜尋')}</a>
+        {destinations.slice(0, 3).map(([id, label, icon]) => <a href={'#' + id} key={id} className={currentTab === id ? 'selected' : ''}>
+          <Glyph name={icon} filled={currentTab === id && icon !== 'radio'}/>{tr(label)}</a>)}
+        <h3>{tr('資料庫')}</h3>
+        <a className={kind === 'likes' ? 'selected' : ''} href="#likes"><Glyph name="favorite"/>{tr('我喜歡')}</a>
+        <a className={kind === 'library' ? 'selected' : ''} href="#library"><Glyph name="library"/>{tr('我的歌單')}</a>
+        <a className={kind === 'local' ? 'selected' : ''} href="#local"><FolderOpen/>{tr('本機音樂')}</a>
+        {!!lists.data?.length && <h3>{tr('播放清單')}</h3>}
+        {lists.data?.map(p => <a key={p.id} className={params.get('id') === p.id ? 'selected' : ''} href={playlistLink(p)}><Cover src={p.cover}/><span>{tr(p.name)}</span></a>)}
+      </nav>
+      <div className="account"><CircleUserRound/>{account.data ? <><span>{tr(account.data.nickname || account.data.nick || 'QQ 音樂')}</span>
+        <button onClick={() => logout().catch(e => usePlayer.setState({ notice: e.message }))}>{tr('登出')}</button></> : <LoginButton/>}</div>
+    </aside>
+    <main ref={main}><div className="top"><button title={tr('導覽')} className="menu" onClick={() => {
+      if (matchMedia('(max-width: 900px)').matches) return setNav(true)
+      localStorage.setItem('moff.sidebar', collapsed ? 'visible' : 'hidden')
+      setCollapsed(!collapsed)
+    }}><PanelLeft size={19}/></button>
+      {!!kind && kind !== 'home' && <button title={tr('返回')} onClick={() => depth.current ? history.back() : location.hash = 'home'}><ChevronLeft/></button>}
+      <SearchBar key={params.get('keyword')} keyword={params.get('keyword') || ''} category={params.get('type') || 'song'}/>
+      <button className="preferences-link" title={tr('設定')} onClick={() => useSettings.setState({ tab: 'appearance' })}><SettingsIcon size={20}/></button></div>
+      {failed && <button onClick={() => changeLanguage(useLanguage.getState().locale)}>OpenCC 字典載入失敗，重新載入</button>}
+      <article key={hash}><Page kind={kind} params={params}/></article></main>
+    <SidePlayer/>
+    <Transport/>
+    <nav className="mobile-tabs" aria-label={tr('主要導覽')}>{destinations.map(([id, label, icon]) =>
+      <a key={id} href={'#' + id} aria-current={id === currentTab ? 'page' : undefined} onClick={() => {
+        if (id === 'search') main.current?.querySelector<HTMLInputElement>('.search input')?.focus()
+        if (id === currentTab) main.current?.scrollTo(0, 0)
+      }}><Glyph name={icon} size={22} filled={icon === 'home' || icon === 'browse'}/>{tr(label)}</a>)}</nav>
+    {track && <LyricsPage track={track}/>}
+    {panel === 'queue' && <QueuePanel/>}
+    {panel === 'login' && <Login/>}
+    {tab && <Settings tab={tab}/>}
+    {guide && <Welcome/>}
+  </>
+}
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={cache}><FavoritesProvider><App/></FavoritesProvider></QueryClientProvider>)
