@@ -14,6 +14,7 @@ try {
   if (process.platform === 'linux' && (process.getuid() === 0 || process.env.GITHUB_ACTIONS)) args.push('--no-sandbox')
   if (!packaged) args.push('.')
   args.push('--smoke-test')
+  if (process.argv.includes('--verify-updates')) args.push('--verify-updates')
   const run = spawnSync(executable, args, {
     env: { ...process.env, DISPLAY: '', WAYLAND_DISPLAY: '' }, encoding: 'utf8', timeout: 30000,
   })

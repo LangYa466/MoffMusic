@@ -39,6 +39,8 @@ MoffMusic 是支援本機音樂與 QQ 音樂的非官方桌面播放器。
 
 線上功能受 QQ 音樂帳號、地區與內容授權限制。安裝檔未簽章，請從本專案的 Releases 下載。
 
+**更新**：從 v0.1.1 起，AppImage 和 Windows 安裝版會在啟動後及每六小時檢查正式版，下載並核對 SHA-512，正常退出後套用。可在「設定 → 外觀」關閉自動下載或手動檢查。AppImage 請放在可寫入的目錄並命名為 `MoffMusic.AppImage`，避免更新後捷徑失效。RPM／DEB 請用系統套件管理員安裝新版。
+
 ## 開發
 
 使用 Node.js 24，依序執行 `npm ci`、`npx --no-install install-electron`、`npm run desktop`。

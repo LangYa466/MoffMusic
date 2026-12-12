@@ -8,7 +8,7 @@
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/LangYa466/MoffMusic",
   "repository": "github:LangYa466/MoffMusic",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -31,6 +31,7 @@
     "@applemusic-like-lyrics/react": "0.7.2",
     "@tanstack/react-query": "^5.90.0",
     "@yakult-green-tea/qq-music-api": "3.3.9",
+    "electron-updater": "6.8.11",
     "express": "^5.1.0",
     "lucide-react": "^0.577.0",
     "music-metadata": "^11.16.1",
@@ -45,6 +46,7 @@
     "@vitejs/plugin-react": "^5.1.0",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
+    "js-yaml": "4.3.3",
     "playwright": "^1.57.0",
     "typescript": "^5.9.3",
     "vite": "^7.2.0"

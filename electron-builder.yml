@@ -6,6 +6,8 @@ asar: true
 npmRebuild: false
 files:
   - desktop.mjs
+  - updates.mjs
+  - preload.cjs
   - server.mjs
   - package.json
   - dist/**/*
@@ -20,6 +22,11 @@ extraResources:
   - from: build/dependencies.txt
     to: licenses/dependencies.txt
 artifactName: MoffMusic-${version}-${os}-${arch}.${ext}
+publish:
+  provider: github
+  owner: LangYa466
+  repo: MoffMusic
+  releaseType: release
 linux:
   executableName: moffmusic
   syncDesktopName: true

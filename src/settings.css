@@ -55,6 +55,8 @@
 .language-field svg:last-child { transform: rotate(90deg); color: var(--muted) }
 .about-links { display: flex; justify-content: space-between; align-items: center; color: var(--berry); font-size: 14px; margin-top: 6px }
 .about-links button { padding-inline: 0 }
+.updates { border-block: 1px solid var(--separator); margin: 8px 0 }
+.updates button { background: var(--shelf); color: var(--berry); padding: 8px 14px }
 .welcome { padding: 0; width: min(510px,94vw); max-height: 94dvh; border-radius: 24px }
 .welcome .close { color: white; background: #0003; border-radius: 50% }
 .guide-art { display: grid; grid-template-rows: minmax(0,1fr); place-items: center; height: clamp(132px,25dvh,214px); isolation: isolate; background: #602440; overflow: hidden }

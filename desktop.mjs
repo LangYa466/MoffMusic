@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { startServer } from './server.mjs'
+import { setupUpdates } from './updates.mjs'
 
 const smoke = process.argv.includes('--smoke-test')
 const project = 'https://github.com/LangYa466/MoffMusic'
@@ -51,9 +52,11 @@ async function launch() {
     width: 1260, height: 830, minWidth: 680, minHeight: 480, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#19191b' : '#ffffff',
     icon: join(app.getAppPath(), 'build', 'icon.png'),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: smoke },
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: smoke,
+      preload: join(app.getAppPath(), 'preload.cjs') },
   })
   const contents = window.webContents
+  const checkUpdates = setupUpdates(contents, origin, smoke)
   contents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== origin) event.preventDefault()
   })
@@ -69,13 +72,20 @@ async function launch() {
       const deadline = Date.now() + 12000
       while (Date.now() < deadline) {
         if (document.documentElement.dataset.languageReady && document.querySelector('.welcome')) {
-          return { title: document.title, api: status.status, guide: !!document.querySelector('.welcome'), sandbox: typeof require === 'undefined' }
+          const updates = await window.desktopUpdates.read()
+          return { title: document.title, api: status.status, guide: !!document.querySelector('.welcome'), sandbox: typeof require === 'undefined', version: updates.version }
         }
         await new Promise(resolve => setTimeout(resolve, 50))
       }
       throw new Error('Desktop view did not initialize: ' + document.body.innerText.slice(0, 120))
     })()`)
-    if (result.title !== 'MoffMusic' || result.api !== 200 || !result.sandbox || !result.guide) throw new Error(JSON.stringify(result))
+    if (result.title !== 'MoffMusic' || result.api !== 200 || !result.sandbox || !result.guide || result.version !== app.getVersion()) throw new Error(JSON.stringify(result))
+    if (process.argv.includes('--verify-updates')) {
+      if (!checkUpdates) throw new Error('Auto-update not available for this package')
+      const checked = await checkUpdates()
+      if (checked.status !== 'current') throw new Error(`Unexpected update result: ${checked.status}`)
+      console.log(`GitHub update feed verified: ${checked.version}`)
+    }
     console.log('MoffMusic desktop smoke passed')
     app.quit()
   }

@@ -1,5 +1,5 @@
 import { AudioLines, Captions, Check, Headphones, Monitor, Moon, Palette, RotateCcw, SlidersHorizontal, Sun, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { changeLanguage, useText } from './language'
 import { LanguagePicker, showGuide } from './welcome'
@@ -107,6 +107,48 @@ function LyricsSettings() {
     <Switch label="使用封面背景" checked={p.artwork} change={artwork => configure({ artwork })}/>
   </>
 }
+type UpdateState = {
+  version: string; enabled: boolean; next: string; percent: number
+  status: 'manual' | 'idle' | 'checking' | 'current' | 'downloading' | 'ready' | 'error'
+}
+declare global {
+  interface Window {
+    desktopUpdates?: {
+      read(): Promise<UpdateState>
+      check(): Promise<UpdateState>
+      enable(value: boolean): Promise<UpdateState>
+      subscribe(callback: (value: UpdateState) => void): () => void
+    }
+  }
+}
+function Updates() {
+  const tr = useText()
+  const client = window.desktopUpdates
+  const [state, setState] = useState<UpdateState>()
+  useEffect(() => {
+    if (!client) return
+    const unsubscribe = client.subscribe(setState)
+    void client.read().then(setState)
+    return unsubscribe
+  }, [client])
+  if (!client || !state) return null
+  const message = {
+    manual: '請透過套件管理員或 GitHub Releases 更新。',
+    idle: state.enabled ? '啟動時與每六小時檢查正式版。' : '已關閉背景檢查。',
+    checking: '正在檢查更新…', current: '已是最新版本。',
+    downloading: `正在下載 ${state.next}，${state.percent}%`,
+    ready: `${state.next} 已下載，正常退出後會套用更新。`,
+    error: '無法完成更新，請檢查網路或前往 GitHub Releases。',
+  }[state.status]
+  return <div className="updates">
+    <div className="setting"><strong>MoffMusic {state.version}</strong>
+      {state.status !== 'manual' && <button disabled={['checking', 'downloading', 'ready'].includes(state.status)}
+        onClick={() => client.check()}>{tr('檢查更新')}</button>}
+    </div>
+    {state.status !== 'manual' && <Switch label="自動下載更新" checked={state.enabled} change={value => void client.enable(value)}/>}
+    <small role="status">{tr(message)}</small>
+  </div>
+}
 function Appearance() {
   const tr = useText()
   const p = usePreferences()
@@ -116,6 +158,7 @@ function Appearance() {
     <Switch label="緊湊歌曲列表" checked={p.compact} change={compact => configure({ compact })}/>
     <Switch label="減少動態效果" checked={p.reduced} change={reduced => configure({ reduced })}/>
     <small>{tr('系統已開啟減少動態效果時，播放器會自動套用。')}</small>
+    <Updates/>
     <div className="about-links"><button onClick={() => { useSettings.setState({ tab: null }); showGuide() }}>{tr('新手引導')}</button>
       <a href="https://github.com/LangYa466/MoffMusic/releases" target="_blank" rel="noreferrer">{tr('原始碼與授權')}</a></div>
   </>
