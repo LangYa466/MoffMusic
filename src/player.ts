@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { LoginRequired, stream, type Song } from './catalog.ts'
+import { LoginRequired, station, stream, type Group, type Song } from './catalog.ts'
 import { modes, moveAt, removeAt, step, type Queue } from './queue.ts'
 import { equalizer, type Sound } from './sound'
 import { configure, usePreferences } from './preferences'
@@ -37,6 +37,7 @@ export function sleepAfter(minutes: number) {
   const delay = minutes * 60000
   update({ sleepAt: minutes ? Date.now() + delay : 0 })
   if (minutes) sleepTimer = window.setTimeout(() => {
+    waiting++
     pending?.abort()
     audio.pause()
     loginResume = false
@@ -102,7 +103,42 @@ audio.onerror = () => {
   if (audio.error) update({ loading: false, playing: false, error: '無法播放這個音訊，請檢查網路或改播其他歌曲。' })
 }
 
-export async function play(tracks: Song[], index = 0, history: number[] = [], autoplay = true) {
+export type StationSource = { group: Group; page: number }
+type Feed = StationSource & { controller: AbortController; loading?: Promise<void> }
+let feed: Feed | undefined
+let waiting = 0
+
+async function appendPage(current: Feed) {
+  try {
+    const page = await station(current.group, current.page, current.controller.signal)
+    if (feed !== current) return
+    const { tracks } = state()
+    const seen = new Set(tracks.map(t => t.mid))
+    const added = page.tracks.filter(t => {
+      if (seen.has(t.mid)) return false
+      seen.add(t.mid)
+      return true
+    })
+    current.page++
+    if (!page.more) feed = undefined
+    if (added.length) update({ tracks: tracks.concat(added) })
+  } catch (error) {
+    if (feed === current) console.warn('Station continuation failed', error)
+  } finally {
+    current.loading = undefined
+  }
+}
+
+export function play(tracks: Song[], index = 0, history: number[] = [], autoplay = true, source?: StationSource) {
+  if (source || tracks !== state().tracks) {
+    feed?.controller.abort()
+    feed = source ? { ...source, controller: new AbortController() } : undefined
+  }
+  return playCurrent(tracks, index, history, autoplay)
+}
+
+async function playCurrent(tracks: Song[], index: number, history: number[], autoplay: boolean) {
+  waiting++
   const track = tracks.at(index)
   pending?.abort()
   pending = track ? new AbortController() : undefined
@@ -116,6 +152,7 @@ export async function play(tracks: Song[], index = 0, history: number[] = [], au
     panel: !track && (s.panel === 'lyrics' || s.panel === 'now') ? '' : s.panel }))
   mediaInfo()
   if (!track || !request || !autoplay) return
+  if (feed && tracks.length - index - 1 <= 2) feed.loading ??= appendPage(feed)
   try {
     enableAudio()
     const url = await stream(track, request.signal, usePreferences.getState().quality)
@@ -136,6 +173,7 @@ export function loginComplete() {
   if (loginResume) toggle()
 }
 export function toggle() {
+  waiting++
   const { tracks, index, history, error, loading } = state()
   if (!tracks.length || loading) return
   enableAudio()
@@ -147,6 +185,16 @@ export function toggle() {
   else audio.pause()
 }
 export function skip(direction: 1 | -1, ended = false) {
+  const token = ++waiting
+  const { tracks, index, mode, shuffle } = state()
+  if (feed && direction === 1 && !shuffle && index === tracks.length - 1 && !(ended && mode === '單曲循環')) {
+    feed.loading ??= appendPage(feed)
+    void feed.loading.then(() => {
+      if (token === waiting) advance(direction, ended)
+    })
+  } else advance(direction, ended)
+}
+function advance(direction: 1 | -1, ended: boolean) {
   const q = state()
   const next = step(q, direction, ended)
   if (!next) return update({ playing: false })
@@ -188,7 +236,8 @@ export function move(position: number, direction: 1 | -1) {
 export function remove(position: number) {
   const q = state()
   const result = removeAt(q, position)
-  if (position === q.index) void play(result.tracks, result.index, result.history, q.playing || q.loading)
+  if (!result.tracks.length) void play([], -1)
+  else if (position === q.index) void playCurrent(result.tracks, result.index, result.history, q.playing || q.loading)
   else update(result)
 }
 
@@ -220,6 +269,7 @@ function command(name: string, value?: unknown) {
   switch (name) {
     case 'play': if (audio.paused) toggle(); break
     case 'pause':
+      waiting++
       if (state().loading) {
         pending?.abort()
         update({ loading: false })
@@ -230,6 +280,7 @@ function command(name: string, value?: unknown) {
     case 'next': skip(1); break
     case 'previous': skip(-1); break
     case 'stop':
+      waiting++
       stopped = true
       pending?.abort()
       loginResume = false

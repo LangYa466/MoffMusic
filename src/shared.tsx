@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, Info, ListEnd, ListPlus, LoaderCircle, Music2, 
 import { createContext, Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Glyph } from './icons'
 import { api, favoriteRequest, LoginRequired, personal, time, type Artist, type Playlist, type Song } from './catalog'
-import { enqueue, move, play, remove, setShuffle, usePlayer } from './player'
+import { enqueue, move, play, remove, setShuffle, usePlayer, type StationSource } from './player'
 import { useText } from './language'
 
 export function link(kind: string, id: string, name = '', cover = '') {
@@ -152,7 +152,8 @@ function TrackActions({ track }: { track: Song }) {
     {track.album.mid && <a role="menuitem" href={link('album', track.album.mid, track.album.name)}><Glyph name="library" size={17}/>{tr('顯示專輯')}</a>}
   </div></>
 }
-export const TrackList = memo(function TrackList({ tracks, queue = false, numbers }: {
+export const TrackList = memo(function TrackList({ tracks, queue = false, numbers, source }: {
+  source?: StationSource
   tracks: Song[]; queue?: boolean; numbers?: Map<Song, number>
 }) {
   const tr = useText()
@@ -185,7 +186,7 @@ export const TrackList = memo(function TrackList({ tracks, queue = false, number
   return <div ref={list} className={queue ? 'tracks compact' : numbers ? 'tracks numbered' : 'tracks'}>{tracks.map((t, i) => <div
     key={`${t.mid}-${i}`} aria-current={(queue ? index === i : current?.mid === t.mid) || undefined}
     className={'track' + ((queue ? index === i : current?.mid === t.mid) ? ' current' : '')}>
-    <button className="thumb" title={'播放 ' + tr(t.name)} onClick={() => play(tracks, i)}>
+    <button className="thumb" title={'播放 ' + tr(t.name)} onClick={() => play(tracks, i, [], true, source)}>
       {numbers ? <span>{numbers.get(t)}</span> : <Cover src={t.album.cover}/>}
       <Glyph name={(queue ? index === i : current?.mid === t.mid) ? 'playing' : 'play'} size={18}/></button>
     <div className="track-name"><a href={link('song', t.mid, t.name)}>{tr(t.name)}</a><Artists list={t.artists}/></div>
@@ -198,7 +199,7 @@ export const TrackList = memo(function TrackList({ tracks, queue = false, number
       <button title={tr('從播放列表移除')} onClick={() => remove(i)}><X size={16}/></button></> : <TrackActions track={t}/>}
   </div>)}</div>
 })
-export function TrackSection({ tracks, album = false }: { tracks: Song[]; album?: boolean }) {
+export function TrackSection({ tracks, album = false, source }: { tracks: Song[]; album?: boolean; source?: StationSource }) {
   const tr = useText()
   const [filter, setFilter] = useState('')
   const numbers = useMemo(() => {
@@ -213,9 +214,10 @@ export function TrackSection({ tracks, album = false }: { tracks: Song[]; album?
     return tracks.filter(t => tr(t.name).toLowerCase().includes(token) || tr(t.album.name).toLowerCase().includes(token)
       || t.artists.some(a => tr(a.name).toLowerCase().includes(token)))
   }, [tracks, filter, tr])
+  const continuation = visible === tracks ? source : undefined
   function start(shuffle: boolean) {
     setShuffle(shuffle)
-    void play(visible, shuffle ? Math.floor(Math.random() * visible.length) : 0)
+    void play(visible, shuffle ? Math.floor(Math.random() * visible.length) : 0, [], true, continuation)
   }
   return <><div className="line track-actions">
     <button className="accent" disabled={!visible.length} onClick={() => start(false)}><Glyph name="play" size={15}/>全部播放</button>
@@ -223,5 +225,5 @@ export function TrackSection({ tracks, album = false }: { tracks: Song[]; album?
     <small>{visible.length} 首歌曲</small>
     {(tracks.length > 8 || filter) && <label className="filter"><Search size={15}/><input aria-label={tr('篩選曲目')} type="search" value={filter}
       placeholder={tr('篩選曲目')} onChange={e => setFilter(e.target.value)}/></label>}</div>
-    {filter && !visible.length ? <p className="feedback">{tr('找不到符合的曲目')}</p> : <TrackList tracks={visible} numbers={numbers}/>}</>
+    {filter && !visible.length ? <p className="feedback">{tr('找不到符合的曲目')}</p> : <TrackList tracks={visible} numbers={numbers} source={continuation}/>}</>
 }

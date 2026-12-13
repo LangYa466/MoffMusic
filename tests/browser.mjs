@@ -37,7 +37,75 @@ function wave(seconds) {
   for (let i = 0; i < size; i += 2) data.writeInt16LE(Math.round(500 * Math.sin(i * .13)), 44 + i)
   return data
 }
+async function testStationPlayback() {
+  const tab = await browser.newPage()
+  tab.setDefaultTimeout(5000)
+  const songs = (...ids) => ids.map(id => ({ id, mid: `m${id}`, name: `Song ${id}` }))
+  const pages = []
+  let guesses = 0
+  const gate = Promise.withResolvers()
+  const audio = '/station.wav'
+  await tab.route(base + audio, route => route.fulfill({ contentType: 'audio/wav', body: wave(3) }))
+  await tab.route('**/api/**', async route => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (path.includes('/getMusicPlay/')) {
+      const mid = path.split('/').at(-1)
+      return route.fulfill({ json: { data: { playUrl: { [mid]: { url: audio } } } } })
+    }
+    if (path.endsWith('/guess-you-like')) {
+      guesses++
+      if (guesses > 1) await gate.promise
+      return route.fulfill({ json: { songs: guesses === 1 ? songs(1, 2, 3, 4, 5) : songs(5, 6, 6, 7, 8, 9) } })
+    }
+    if (path.endsWith('/radar')) {
+      const n = Number(url.searchParams.get('page'))
+      pages.push(n)
+      return route.fulfill({ json: { songs: songs(n + 10), more: n < 2 } })
+    }
+    if (path.endsWith('/daily-songs')) return route.fulfill({ json: { songs: songs(20), more: false } })
+    if (path.includes('/catalog/playlist/')) {
+      const first = url.searchParams.get('offset') === '0'
+      return route.fulfill({ json: { items: songs(first ? 30 : 31), more: first, next: 1 } })
+    }
+    return route.fulfill({ status: 401 })
+  })
+  try {
+    for (const [hash, first, last] of [['guess', 1, 6], ['radar', 11, 12], ['daily', 20, 20], ['playlist?id=123', 30, 31]]) {
+      await tab.goto(`${base}/#${hash}`)
+      await tab.locator(`main .thumb[title="播放 Song ${first}"]`).waitFor()
+      await tab.getByText('全部播放', { exact: true }).click()
+      const next = tab.getByTitle('下一首', { exact: true })
+      if (hash === 'guess') {
+        const request = tab.waitForRequest('**/guess-you-like')
+        await next.click()
+        await next.click()
+        await request
+        await next.click()
+        await next.click()
+        await tab.getByTitle('暫停', { exact: true }).waitFor()
+        const sixth = tab.waitForRequest('**/getMusicPlay/m6?*')
+        await tab.getByTitle('播放列表', { exact: true }).click()
+        await tab.locator('.compact .current .thumb[title="播放 Song 5"]').waitFor()
+        gate.resolve()
+        await sixth
+        assert.equal(await tab.locator('.compact .track').count(), 9)
+        assert.equal(guesses, 2)
+      } else {
+        if (first !== last) await next.click()
+        await tab.getByTitle('播放列表', { exact: true }).click()
+      }
+      await tab.locator(`.compact .current .thumb[title="播放 Song ${last}"]`).waitFor()
+      await tab.getByTitle('關閉播放列表').click()
+    }
+    assert.deepEqual(pages, [1, 2])
+  } finally {
+    gate.resolve()
+    await tab.close()
+  }
+}
 try {
+  await testStationPlayback()
   await nav('home')
   await page.locator('h1').waitFor()
   await click('導覽')

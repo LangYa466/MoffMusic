@@ -65,7 +65,8 @@ export function Radio({ group }: { group: Group }) {
   const q = useInfiniteQuery({ queryKey: ['radio', group], initialPageParam: 1,
     queryFn: ({ pageParam, signal }) => station(group, pageParam, signal), getNextPageParam: (last, _, n) => last.more ? n + 1 : undefined })
   const tracks = useMemo(() => q.data?.pages.flatMap(p => p.tracks), [q.data])
-  return <><h1>{tr(stations[group])}</h1>{tracks && <TrackSection tracks={tracks}/>}
+  const source = q.hasNextPage && q.data ? { group, page: q.data.pages.length + 1 } : undefined
+  return <><h1>{tr(stations[group])}</h1>{tracks && <TrackSection tracks={tracks} source={source}/>}
     {(q.isPending || q.error) && <Feedback error={q.error} retry={q.refetch}/>}
     {q.hasNextPage && <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>{tr('載入更多歌曲')}</button>}</>
 }

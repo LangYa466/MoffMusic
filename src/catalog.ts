@@ -132,7 +132,8 @@ export async function recommended({ pageParam, signal }: { pageParam: number; si
 export async function station(group: Group, page: number, signal: AbortSignal) {
   const path = { daily: '/user/daily-songs', guess: '/user/guess-you-like', radar: '/recommend/radar' }[group]
   const data = await api(path, group === 'radar' ? { page } : {}, undefined, signal)
-  return { tracks: songs(data.songs), more: group === 'guess' || Boolean(data.more) }
+  const tracks = songs(data.songs)
+  return { tracks, more: tracks.length > 0 && (group === 'guess' || (group === 'radar' && data.more === true)) }
 }
 async function catalogTracks(kind: 'album' | 'playlist', id: string, signal: AbortSignal) {
   const tracks: Song[] = []
