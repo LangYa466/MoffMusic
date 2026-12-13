@@ -8,10 +8,12 @@ const { createSessionMusicuClient } = require(join(root, 'dist/src/services/reco
 const { failureResult } = require(join(root, 'dist/src/services/recommend/newRouteResult.js'))
 const { QqApiError } = require(join(root, 'dist/src/protocol/errors.js'))
 
+const albumPageSize = 12
+
 function request(kind, id, offset) {
   if (kind === 'artist-albums') return {
     module: 'music.musichallAlbum.AlbumListServer', method: 'GetAlbumList',
-    param: { singerMid: id, begin: offset, number: 12, order: 1 },
+    param: { singerMid: id, begin: offset, number: albumPageSize, order: 1 },
   }
   if (kind === 'album') return {
     module: 'music.musichallAlbum.AlbumSongList', method: 'GetAlbumSongList',
@@ -38,13 +40,16 @@ export async function catalogPage(req, res) {
         return value
       },
     })
-    const items = kind === 'playlist' ? data.songlist : kind === 'album' ? data.songList : data.albumList
+    const albums = kind === 'artist-albums'
+    let items = albums ? data.albumList ?? data.album_list : data.songlist ?? data.songList ?? data.song_list
     if (!Array.isArray(items)) throw new QqApiError('invalid-response')
+    if (albums && items.length > albumPageSize) items = items.slice(0, albumPageSize)
     const next = offset + items.length
-    const total = Number(data.total_song_num ?? data.totalNum ?? data.total)
-    const more = items.length > 0 && (Number.isFinite(total) ? next < total : !!data.hasmore)
+    const total = Number(data.total_song_num ?? data.totalNum ?? data.total_num ?? data.total)
+    const flag = data.hasmore ?? data.has_more ?? data.hasMore
+    const more = items.length > 0 && (flag == null ? next < total : Number(flag) === 1)
     const info = data.dirinfo
-    return res.json({ items, next, more, title: info?.title, cover: info?.picurl, desc: info?.desc })
+    return res.json({ items, next, more, title: info?.title || info?.dirname, cover: info?.picurl || info?.picUrl, desc: info?.desc })
   } catch (error) {
     const result = failureResult(`catalog.${kind}`, error)
     return res.status(result.status).json(result.body)

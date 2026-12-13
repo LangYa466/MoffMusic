@@ -88,7 +88,7 @@ export function SearchPage({ keyword, category }: { keyword: string; category: C
   const tr = useText()
   const q = useInfiniteQuery({ queryKey: ['search', keyword, category], initialPageParam: 1, enabled: !!keyword,
     queryFn: ({ pageParam, signal }) => api('/search', { keyword, type: category, page: pageParam, limit: 20 }, undefined, signal),
-    getNextPageParam: (last, _, n) => last.more ? n + 1 : undefined })
+    getNextPageParam: last => last.more ? last.next as number : undefined })
   const items = useMemo(() => q.data?.pages.flatMap(p => p.items) || [], [q.data])
   const results = useMemo(() => category === 'song' ? songs(items) : [], [category, items])
   return <><h1>{tr(keyword ? `「${keyword}」的搜尋結果` : '搜尋')}</h1>
@@ -100,10 +100,10 @@ export function SearchPage({ keyword, category }: { keyword: string; category: C
         category === 'playlist' ? <Playlists items={items.map(p => playlist(p))}/> :
         <div className="grid">{items.map(raw => {
           const artist = category === 'singer'
-          const item = artist ? { ...singer(raw), artist: '' } : album(raw)
+          const item = artist ? { ...singer(raw), artist: '', cover: '' } : album(raw)
           return <a key={item.mid} className={'tile' + (artist ? ' round' : '')}
             href={link(artist ? 'artist' : 'album', item.mid, item.name)}>
-            <Cover src={art(item.mid, artist)}/><b>{tr(item.name)}</b>{!artist && <small>{tr(item.artist)}</small>}</a>
+            <Cover src={item.cover || art(item.mid, artist)}/><b>{tr(item.name)}</b>{!artist && <small>{tr(item.artist)}</small>}</a>
         })}</div>)}
       {(q.isPending || q.error) && <Feedback error={q.error} retry={q.refetch}/>}
       {q.hasNextPage && <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>{tr('載入更多')}</button>}
@@ -146,7 +146,7 @@ export function ArtistPage({ id, name }: { id: string; name: string }) {
   const bio = useQuery({ queryKey: ['artist', id], queryFn: async ({ signal }) => (await api('/singer/detail', { mid: id }, undefined, signal)).singer })
   const q = useInfiniteQuery({ queryKey: ['artist-songs', id], initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => api('/singer/songs', { mid: id, offset: pageParam, limit: 30 }, undefined, signal),
-    getNextPageParam: (last, _, offset) => last.more && last.songs.length ? offset + last.songs.length : undefined })
+    getNextPageParam: last => last.more ? last.next as number : undefined })
   const info = bio.data
   const tracks = useMemo(() => q.data && songs(q.data.pages.flatMap(p => p.songs)), [q.data])
   return <><header className="detail round"><Cover src={art(id, true)} eager/><div><h1>{tr(text(info?.name) || name)}</h1>
@@ -157,7 +157,7 @@ export function ArtistPage({ id, name }: { id: string; name: string }) {
     {showAlbums ? <>
       {!albums.data && <Feedback error={albums.error} retry={albums.refetch}/>}
       {albums.data && <div className="grid">{albums.data.pages.flatMap(p => p.items).map(album).map(a =>
-        <a className="tile" key={a.mid} href={link('album', a.mid, a.name)}><Cover src={a.cover}/><b>{tr(a.name)}</b><small>{tr(a.artist)}</small></a>)}</div>}
+        <a className="tile" key={a.mid} href={link('album', a.mid, a.name)}><Cover src={a.cover}/><b>{tr(a.name)}</b><small>{tr(a.artist || info?.name || name)}</small></a>)}</div>}
       {albums.data && !albums.data.pages[0].items.length && <p className="feedback">{tr('目前沒有專輯')}</p>}
       {albums.hasNextPage && <button className="more" disabled={albums.isFetching} onClick={() => albums.fetchNextPage()}>{tr('載入更多專輯')}</button>}
     </> : <>{tracks && <TrackSection tracks={tracks}/>}

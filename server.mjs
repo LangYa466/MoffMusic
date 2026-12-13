@@ -94,6 +94,56 @@ app.use((req, res, next) => {
 })
 app.use('/opencc', express.static(resolve(dirname(require.resolve('opencc-wasm')), '../data'), { maxAge: '1d' }))
 
+const defaultStreamHost = 'dl.stream.qqmusic.qq.com'
+const preferredStreamHost = 'sjy6.stream.qqmusic.qq.com'
+
+function playbackUrl(entry, quality) {
+  const delivered = entry.source?.quality
+  if (entry.source?.kind === 'unknown' || entry.preview || delivered === 'preview') return null
+  const expected = quality === 'best' ? entry.quality : quality
+  if (expected && delivered && delivered !== expected) return null
+  if (typeof entry.url !== 'string') return null
+  const url = URL.parse(entry.url.replace(/^http:/, 'https:').replace(/^\/\//, 'https://'))
+  if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
+      !/\.(qq\.com|gtimg\.cn|qqmusic\.com)$/.test(url.hostname)) return null
+  return url
+}
+
+async function fetchAudio(source, range, signal) {
+  const headers = { Referer: 'https://y.qq.com/', 'Accept-Encoding': 'identity' }
+  if (range) headers.Range = range
+  let url = source.url
+  for (let attempt = 0; ; attempt++) {
+    // Bound time to response headers, not the lifetime of a playing track.
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    let response
+    try {
+      response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.any([signal, controller.signal]) })
+    } catch (err) {
+      if (signal.aborted || attempt) throw err
+    } finally {
+      clearTimeout(timer)
+    }
+    if (response) {
+      const type = response.headers.get('content-type') || ''
+      const encoding = response.headers.get('content-encoding')
+      if ((response.status === 200 || response.status === 206) && response.body &&
+          !/^(text\/|application\/json)/i.test(type) && (!encoding || encoding.toLowerCase() === 'identity')) {
+        source.url = url
+        return response
+      }
+      await response.body?.cancel()
+      if (response.status === 416) return response
+      if (response.status >= 400 && response.status < 500) return null
+    }
+    // Retry only QQ stream nodes, keeping the SDK-issued path and query intact.
+    if (attempt || !/\.(qqmusic\.qq\.com|tc\.qq\.com)$/.test(url.hostname)) return null
+    url = new URL(url)
+    url.hostname = url.hostname === defaultStreamHost ? preferredStreamHost : defaultStreamHost
+  }
+}
+
 // The Web Audio API mutes cross-origin media without CORS. Only relay URLs returned by QQ.
 app.get('/audio/:id', async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin' })
@@ -101,16 +151,16 @@ app.get('/audio/:id', async (req, res) => {
   const source = audioSources.get(req.params.id)
   if (!source || source.expires < Date.now()) return res.sendStatus(410)
   const range = req.get('Range')
-  if (range && !/^bytes=\d*-\d*$/.test(range)) return res.sendStatus(416)
+  if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range)) return res.sendStatus(416)
   const controller = new AbortController()
   res.once('close', () => controller.abort())
   try {
-    const upstream = await fetch(source.url, {
-      signal: controller.signal, redirect: 'error', headers: range ? { Range: range } : {},
-    })
-    if (!upstream.ok || !upstream.body) {
-      await upstream.body?.cancel()
-      return res.sendStatus(upstream.status === 416 ? 416 : 502)
+    const upstream = await fetchAudio(source, range, controller.signal)
+    if (!upstream) return res.sendStatus(502)
+    if (upstream.status === 416) {
+      const size = upstream.headers.get('content-range')
+      if (size) res.set('Content-Range', size)
+      return res.sendStatus(416)
     }
     for (const key of ['content-length', 'content-range', 'accept-ranges']) {
       const value = upstream.headers.get(key)
@@ -155,13 +205,13 @@ app.use('/api', async (req, res) => {
     const mid = req.path.split('/').at(-1)
     const entry = result.data?.playUrl?.[mid]
     if (entry?.url) {
-      const url = new URL(entry.url.replace(/^http:/, 'https:').replace(/^\/\//, 'https://'))
-      if (url.protocol !== 'https:' || url.port || !/\.(qq\.com|gtimg\.cn|qqmusic\.com)$/.test(url.hostname)) return res.sendStatus(502)
+      const streamUrl = playbackUrl(entry, url.searchParams.get('quality') || '128')
+      if (!streamUrl) return res.sendStatus(502)
       const id = randomUUID()
       for (const [key, source] of audioSources) {
         if (source.expires <= Date.now() || audioSources.size >= 12) audioSources.delete(key)
       }
-      audioSources.set(id, { url, expires: Date.now() + 2 * 60 * 60 * 1000 })
+      audioSources.set(id, { url: streamUrl, expires: Date.now() + 2 * 60 * 60 * 1000 })
       entry.url = `/audio/${id}`
     }
   }
@@ -192,7 +242,7 @@ export async function startServer({ directory, port, key, dev = false }) {
   await once(server, 'listening')
   return server
 }
-if (!process.versions.electron) {
+if (!process.versions.electron && process.argv[1] === fileURLToPath(import.meta.url)) {
   const server = await startServer({ directory: resolve(root, '.auth-state'), port: Number(process.env.PORT || 5173), dev: process.argv.includes('--dev') })
   console.log(`MoffMusic http://127.0.0.1:${server.address().port}`)
 }

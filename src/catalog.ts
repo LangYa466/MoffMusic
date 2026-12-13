@@ -35,15 +35,21 @@ function artists(item: Raw) {
 }
 export function album(raw: Raw): Album {
   const a = raw.albumInfo || raw
-  const mid = a.album_mid || a.albummid || a.albumMID || a.albumMid || a.mid || ''
+  const mid = a.album_mid || a.albummid || a.albumMID || a.albumMid || a.mid || a.pmid || ''
   return { mid, name: text(a.album_name || a.albumname || a.name || a.title || a.albumName),
-    cover: image(a.coverUrl || a.picUrl || a.picurl) || art(mid) || image(a.pic || a.albumPic), artist: artists(a).map(s => s.name).join('、') || text(a.singerName) }
+    cover: image(a.coverUrl || a.picUrl || a.picurl || a.albumPic || a.pic) || art(mid),
+    artist: artists(a).map(s => s.name).join('、') || text(a.singerName || a.artistName || a.artist) }
 }
 export function song(raw: Raw): Song {
   const t = raw.songInfo || raw.track || raw.Track || raw.track_info || raw
-  const record = album(t.album || { mid: t.albumMid || t.albummid, name: t.albumName || t.albumname })
+  const record = album(t.album ?? {})
+  if (!record.mid) {
+    record.mid = t.albumMid || t.albummid || t.albumMID || ''
+    record.cover ||= art(record.mid)
+  }
+  record.name ||= text(t.albumName || t.albumname)
   return { mid: t.mid || t.songmid || t.songMid, id: Number(t.id || t.songid || t.songId),
-    mediaMid: t.file?.media_mid || t.file?.mediaMid || t.strMediaMid,
+    mediaMid: t.file?.media_mid || t.file?.mediaMid || t.media_mid || t.mediaMid || t.strMediaMid,
     name: text(t.songname || t.title || t.name), artists: artists(t), album: record,
     duration: Number(t.interval || t.duration || 0), subtitle: text(t.subtitle || t.subTitle),
     published: text(t.time_public || t.pubtime) }
@@ -53,12 +59,12 @@ export function songs(data: Raw[]): Song[] {
 }
 export function playlist(raw: Raw, library = false): Playlist {
   const p = raw.basic || raw
-  return { id: String(p.tid || p.dissid || p.disstid || p.dissid_str || p.id || ''),
-    name: text(p.dirName || p.dissname || p.title || p.name || p.diss_name),
+  return { id: String(p.tid || p.dissid || p.dissId || p.disstid || p.dissid_str || p.id || ''),
+    name: text(p.dirName || p.dirname || p.dissname || p.dissName || p.title || p.name || p.diss_name),
     count: p.songNum ?? p.songnum ?? p.song_cnt ?? p.total_song_num ?? p.song_count,
-    cover: image(p.bigpicUrl || p.picUrl || p.picurl || p.logo || p.imgurl || p.diss_cover || p.cover?.default_url || p.cover),
+    cover: image(p.bigpicUrl || p.picUrl || p.picurl || p.coverUrl || p.logo || p.imgurl || p.imgUrl || p.diss_cover || p.cover?.default_url || p.cover?.defaultUrl || p.cover?.url || p.cover),
     owner: text(p.nick || p.creator?.name || p.creator?.nick || p.nickname || p.creator || p.author),
-    own: library && !!p.dirName && Number(p.dirId ?? p.dirid) > 0 }
+    own: library && !!(p.dirName || p.dirname) && Number(p.dirId ?? p.dirid) > 0 }
 }
 export function time(seconds: number) {
   const n = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0
@@ -68,6 +74,7 @@ export function time(seconds: number) {
 export class LoginRequired extends Error {
   constructor() { super('請登入 QQ 音樂，或重新掃碼更新登入狀態。') }
 }
+class NoContent extends Error {}
 export function favoriteRequest({ id, mid, local }: Song, liked: boolean) {
   if (local || !Number.isSafeInteger(id) || id <= 0 || typeof mid !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(mid)) {
     throw new Error('缺少有效的 QQ 音樂歌曲識別碼，無法變更喜歡狀態。')
@@ -87,7 +94,7 @@ export async function api(path: string, params: Record<string, string | number> 
   if (path === '/user/song/like' && response.status === 400) {
     throw new Error('QQ 音樂無法核對歌曲資料，請重新搜尋這首歌再試。')
   }
-  if (response.status === 422) throw new Error('QQ 音樂目前沒有提供這項內容。')
+  if (response.status === 422) throw new NoContent('QQ 音樂目前沒有提供這項內容。')
   if (path === '/search' && response.status === 502) {
     const failure = await response.json()
     if (failure.upstreamCode === 2001) throw new Error('QQ 音樂暫時拒絕這次搜尋。請稍後重試，或登入後搜尋。')
@@ -102,11 +109,20 @@ export async function library({ signal }: { signal: AbortSignal }) {
     const data = await api('/user/playlist', { favoriteOffset: offset }, undefined, signal)
     for (const raw of data.playlist) {
       const item = playlist(raw, true)
-      if (item.id && Number(raw.dirId) !== 201) items.set(item.id, item)
+      const p = raw.basic || raw
+      if (item.id && Number(p.dirId ?? p.dirid) !== 201 && !items.has(item.id)) items.set(item.id, item)
     }
     if (!(data.nextFavoriteOffset > offset)) return [...items.values()]
     offset = data.nextFavoriteOffset
   }
+}
+function appendTracks(tracks: Song[], batch: Song[], offset: number) {
+  if (batch.length && offset && batch.every((t, i) => t.mid === tracks[tracks.length - batch.length + i]?.mid)) {
+    throw new Error('QQ 音樂重複傳回同一頁歌曲，請重新載入。')
+  }
+  // QQ can repeat the boundary track when the list changes between requests.
+  const start = tracks.length && tracks.at(-1)?.mid === batch[0]?.mid ? 1 : 0
+  for (let i = start; i < batch.length; i++) tracks.push(batch[i])
 }
 export async function personal(signal: AbortSignal, tid?: string) {
   const tracks: Song[] = []
@@ -115,11 +131,7 @@ export async function personal(signal: AbortSignal, tid?: string) {
     const data = await api(tid ? '/user/playlist-detail' : '/user/liked-songs', {
       ...(tid && { tid }), offset, limit: 100,
     }, undefined, signal)
-    const page = songs(data.songs)
-    if (page.length && offset && page.every((t, i) => t.mid === tracks[tracks.length - page.length + i]?.mid)) {
-      throw new Error('QQ 音樂重複傳回同一頁歌曲，請重新載入。')
-    }
-    tracks.push(...page)
+    appendTracks(tracks, songs(data.songs), offset)
     if (!data.more || !data.songs.length) return tracks
     offset += data.songs.length
   }
@@ -127,11 +139,14 @@ export async function personal(signal: AbortSignal, tid?: string) {
 export async function recommended({ pageParam, signal }: { pageParam: number; signal: AbortSignal }) {
   const data = await api('/recommend/playlists', { limit: 30, offset: pageParam }, undefined, signal)
   const items = (data.playlists as Raw[]).map(p => playlist(p))
-  return { items, next: items.length && data.more ? pageParam + items.length : undefined }
+  return { items, next: data.more ? data.next as number : undefined }
 }
 export async function station(group: Group, page: number, signal: AbortSignal) {
   const path = { daily: '/user/daily-songs', guess: '/user/guess-you-like', radar: '/recommend/radar' }[group]
-  const data = await api(path, group === 'radar' ? { page } : {}, undefined, signal)
+  const data = await api(path, group === 'radar' ? { page } : {}, undefined, signal).catch(error => {
+    if (page > 1 && error instanceof NoContent) return { songs: [], more: false }
+    throw error
+  })
   const tracks = songs(data.songs)
   return { tracks, more: tracks.length > 0 && (group === 'guess' || (group === 'radar' && data.more === true)) }
 }
@@ -140,13 +155,13 @@ async function catalogTracks(kind: 'album' | 'playlist', id: string, signal: Abo
   let offset = 0
   let first: Raw | undefined
   while (true) {
-    const page = await api(`/catalog/${kind}/${id}`, { offset }, undefined, signal)
+    const page = await api(`/catalog/${kind}/${id}`, { offset }, undefined, signal).catch(error => {
+      if (offset || kind !== 'playlist' || signal.aborted) throw error
+      return undefined
+    })
+    if (!page) return undefined
     first ??= page
-    const batch = songs(page.items)
-    if (batch.length && offset && batch.every((t, i) => t.mid === tracks[tracks.length - batch.length + i]?.mid)) {
-      throw new Error('QQ 音樂重複傳回同一頁歌曲，請重新載入。')
-    }
-    tracks.push(...batch)
+    appendTracks(tracks, songs(page.items), offset)
     if (!page.more || page.next <= offset) return { tracks, name: text(first.title), desc: text(first.desc), cover: image(first.cover) }
     offset = page.next
   }
@@ -154,12 +169,8 @@ async function catalogTracks(kind: 'album' | 'playlist', id: string, signal: Abo
 export async function collection(kind: string, id: string, signal: AbortSignal) {
   if (kind === 'own') return { tracks: await personal(signal, id), cover: '', desc: '', name: '' }
   if (kind === 'playlist') {
-    try {
-      const list = await catalogTracks('playlist', id, signal)
-      if (list.tracks.length) return list
-    } catch (error) {
-      if (signal.aborted) throw error
-    }
+    const list = await catalogTracks('playlist', id, signal)
+    if (list?.tracks.length) return list
     // Some curated lists require the SDK's authenticated AI playlist reader.
     const { response } = await api('/getSongListDetail/' + id, {}, undefined, signal)
     const info = response?.cdlist?.[0]
@@ -172,7 +183,7 @@ export async function collection(kind: string, id: string, signal: AbortSignal) 
   signal.throwIfAborted()
   const info = details.status === 'fulfilled' ? details.value.response?.data : undefined
   if (list.status === 'rejected' && !info?.list?.length) throw list.reason
-  const tracks = list.status === 'fulfilled' && list.value.tracks.length ? list.value.tracks : songs(info?.list || [])
+  const tracks = list.status === 'fulfilled' && list.value?.tracks.length ? list.value.tracks : songs(info?.list || [])
   return { tracks, name: text(info?.name) || tracks[0]?.album.name || '', cover: art(id),
     desc: [info?.aDate, info?.genre, info?.desc].map(text).filter(Boolean).join('\n') }
 }
