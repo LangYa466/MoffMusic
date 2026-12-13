@@ -14,7 +14,8 @@ test('favorite and unfavorite use the catalog write code for search, playlist an
   ]) {
     for (const liked of [true, false]) {
       assert.deepEqual(favoriteRequest(song(raw), liked), {
-        song: { id: Number(raw.id ?? raw.songid ?? raw.songId), mid: raw.mid ?? raw.songmid ?? raw.songMid, type: 0 }, liked,
+        song: { id: Number(raw.id ?? raw.songid ?? raw.songId), mid: raw.mid ?? raw.songmid ?? raw.songMid, type: 0 },
+        liked,
       })
     }
   }
@@ -26,7 +27,14 @@ test('favorite rejects local or incomplete song identities before a write', () =
   assert.throws(() => favoriteRequest({ ...song({ id: 4, mid: 'abc' }), local: {} }, false), /識別碼/)
 })
 test('wrapped QQ tracks preserve the distinct song and media IDs', () => {
-  const t = song({ Track: { mid: 'TrackMid', id: 42, file: { media_mid: 'FileMid' }, singer: [{ singerMid: 'SingerMid', singerName: 'Artist' }] } })
+  const t = song({
+    Track: {
+      mid: 'TrackMid',
+      id: 42,
+      file: { media_mid: 'FileMid' },
+      singer: [{ singerMid: 'SingerMid', singerName: 'Artist' }],
+    },
+  })
   assert.equal(t.mediaMid, 'FileMid')
   assert.equal(t.artists[0].mid, 'SingerMid')
   assert.equal(favoriteRequest(t, true).song.mid, 'TrackMid')
@@ -65,16 +73,35 @@ test('queue edits preserve both the current song and shuffle history with duplic
 })
 test('translation alignment accepts small timing drift but never reuses a translated line', () => {
   const lines = parseLyrics('[00:01.01]a\n[00:01.08]b\n[00:05]c', '[00:01.02]甲\n[00:05.30]乙')
-  assert.deepEqual(lines.map(l => l.translatedLyric), ['甲', '', ''])
+  assert.deepEqual(
+    lines.map((l) => l.translatedLyric),
+    ['甲', '', ''],
+  )
 })
 test('lyrics handle offset, repeated timestamps, translations and instrumental gaps', () => {
   const lines = parseLyrics('[offset:100]\n[00:01.25][00:05.500]a\n[00:03.0]\n[00:08]b', '[00:01.15]甲', 12)
-  assert.deepEqual(lines.map(l => [l.startTime, l.endTime, l.translatedLyric]), [[1150,2900,'甲'],[5400,7900,''],[7900,12000,'']])
+  assert.deepEqual(
+    lines.map((l) => [l.startTime, l.endTime, l.translatedLyric]),
+    [
+      [1150, 2900, '甲'],
+      [5400, 7900, ''],
+      [7900, 12000, ''],
+    ],
+  )
   assert.equal(time(3601.5), '60:01')
 })
 test('both QQ song encodings retain navigable album and artist identifiers', () => {
-  const old = song({ songmid: 'a', songid: 1, songname: 'A', albummid: 'b', albumname: 'B', singer: [{ name: 'C', mid: 'c' }] })
-  const modern = song({ track: { mid: 'a', id: 1, title: 'A', album: { mid: 'b', name: 'B' }, singer: [{ name: 'C', mid: 'c' }] } })
+  const old = song({
+    songmid: 'a',
+    songid: 1,
+    songname: 'A',
+    albummid: 'b',
+    albumname: 'B',
+    singer: [{ name: 'C', mid: 'c' }],
+  })
+  const modern = song({
+    track: { mid: 'a', id: 1, title: 'A', album: { mid: 'b', name: 'B' }, singer: [{ name: 'C', mid: 'c' }] },
+  })
   assert.deepEqual(old, modern)
   assert.equal(old.album.mid, 'b')
   assert.equal(old.artists[0].mid, 'c')

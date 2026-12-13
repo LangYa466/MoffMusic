@@ -1,7 +1,7 @@
 import type { Song } from './catalog.ts'
 
 export const modes = ['順序播放', '列表循環', '單曲循環'] as const
-export type Mode = typeof modes[number]
+export type Mode = (typeof modes)[number]
 export type Queue = { tracks: Song[]; index: number; mode: Mode; shuffle: boolean; history: number[] }
 
 export function step(queue: Queue, direction: 1 | -1, ended = false) {
@@ -20,7 +20,7 @@ export function step(queue: Queue, direction: 1 | -1, ended = false) {
 export function removeAt(queue: Queue, position: number) {
   const tracks = queue.tracks.filter((_, i) => i !== position)
   const index = position < queue.index ? queue.index - 1 : Math.min(queue.index, tracks.length - 1)
-  const history = queue.history.filter(i => i !== position).map(i => i > position ? i - 1 : i)
+  const history = queue.history.filter((i) => i !== position).map((i) => (i > position ? i - 1 : i))
   return { tracks, index, history }
 }
 
@@ -29,6 +29,6 @@ export function moveAt(queue: Queue, from: number, direction: 1 | -1) {
   if (!queue.tracks[from] || !queue.tracks[to]) return queue
   const tracks = queue.tracks.slice()
   ;[tracks[from], tracks[to]] = [tracks[to], tracks[from]]
-  const remap = (i: number) => i === from ? to : i === to ? from : i
+  const remap = (i: number) => (i === from ? to : i === to ? from : i)
   return { tracks, index: remap(queue.index), history: queue.history.map(remap) }
 }

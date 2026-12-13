@@ -10,8 +10,12 @@ export function setupUpdates(contents, origin, smoke) {
   const disabled = join(app.getPath('userData'), 'disable-updates')
   const supported = app.isPackaged && (process.platform === 'win32' || Boolean(process.env.APPIMAGE))
   let state = {
-    version: app.getVersion(), enabled: supported && !existsSync(disabled), supported,
-    status: 'idle', next: '', percent: 0,
+    version: app.getVersion(),
+    enabled: supported && !existsSync(disabled),
+    supported,
+    status: 'idle',
+    next: '',
+    percent: 0,
   }
   function notify(changes) {
     state = { ...state, ...changes }
@@ -19,7 +23,11 @@ export function setupUpdates(contents, origin, smoke) {
   }
   function handle(action, handler) {
     ipcMain.handle(`updates:${action}`, (event, ...args) => {
-      if (event.sender !== contents || event.senderFrame !== contents.mainFrame || new URL(event.senderFrame.url).origin !== origin) {
+      if (
+        event.sender !== contents ||
+        event.senderFrame !== contents.mainFrame ||
+        new URL(event.senderFrame.url).origin !== origin
+      ) {
         throw new Error('Unknown update request origin')
       }
       return handler(...args)
@@ -32,13 +40,15 @@ export function setupUpdates(contents, origin, smoke) {
     autoUpdater.autoInstallOnAppQuit = !smoke
     autoUpdater.allowPrerelease = false
     autoUpdater.allowDowngrade = false
-    autoUpdater.on('update-available', info => notify({ status: smoke ? 'available' : 'downloading', next: info.version }))
-    autoUpdater.on('download-progress', progress => {
+    autoUpdater.on('update-available', (info) =>
+      notify({ status: smoke ? 'available' : 'downloading', next: info.version }),
+    )
+    autoUpdater.on('download-progress', (progress) => {
       const percent = Math.floor(progress.percent)
       if (state.percent !== percent) notify({ percent })
     })
     autoUpdater.on('update-not-available', () => notify({ status: 'current' }))
-    autoUpdater.on('update-downloaded', info => notify({ status: 'ready', next: info.version, percent: 100 }))
+    autoUpdater.on('update-downloaded', (info) => notify({ status: 'ready', next: info.version, percent: 100 }))
     autoUpdater.on('error', () => notify({ status: 'error' }))
   }
 
@@ -60,7 +70,7 @@ export function setupUpdates(contents, origin, smoke) {
     return state
   }
   handle('check', check)
-  handle('enable', enabled => {
+  handle('enable', (enabled) => {
     if (!supported) return state
     if (typeof enabled !== 'boolean') throw new TypeError('Expected boolean')
     if (enabled) rmSync(disabled, { force: true })

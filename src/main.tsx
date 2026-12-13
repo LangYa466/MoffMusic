@@ -16,7 +16,9 @@ import { Welcome, useGuide } from './welcome'
 import './style.css'
 import './settings.css'
 
-const cache = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } } })
+const cache = new QueryClient({
+  defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } },
+})
 const channels = { qqmusic: 'QQ 音樂', qq: 'QQ', wechat: '微信' }
 function Login() {
   const tr = useText()
@@ -39,7 +41,7 @@ function Login() {
       if (code === 803) {
         key = ''
         await cache.resetQueries({ queryKey: ['account'] })
-        void cache.invalidateQueries({ predicate: q => q.queryKey[0] !== 'account' })
+        void cache.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
         loginComplete()
       } else if (code === 801 || code === 802) {
         if (code === 802) setMessage('請在手機上確認登入')
@@ -66,49 +68,99 @@ function Login() {
       if (key) void api('/login/qr/cancel', { key }).catch(() => undefined)
     }
   }, [channel, attempt])
-  return <Modal className="login" name={tr('登入 QQ 音樂')}><button className="close" title={tr('關閉登入')} onClick={() => usePlayer.setState({ panel: '' })}><X/></button>
-    <h2>{tr('登入 QQ 音樂')}</h2><div className="filters">{(Object.keys(channels) as (keyof typeof channels)[]).map(c =>
-      <button key={c} className={channel === c ? 'active' : ''} onClick={() => setChannel(c)}>{tr(channels[c])}</button>)}</div>
-    {qr && <img src={qr} alt={tr('登入 QR Code')}/>}<p role="status">{tr(message)}</p>
-    <button onClick={() => setAttempt(n => n + 1)}>{tr('更新 QR Code')}</button>
-    <small>{tr('登入會保留在此瀏覽器，直到登出或 QQ 音樂授權到期。')}</small></Modal>
+  return (
+    <Modal className="login" name={tr('登入 QQ 音樂')}>
+      <button className="close" title={tr('關閉登入')} onClick={() => usePlayer.setState({ panel: '' })}>
+        <X />
+      </button>
+      <h2>{tr('登入 QQ 音樂')}</h2>
+      <div className="filters">
+        {(Object.keys(channels) as (keyof typeof channels)[]).map((c) => (
+          <button key={c} className={channel === c ? 'active' : ''} onClick={() => setChannel(c)}>
+            {tr(channels[c])}
+          </button>
+        ))}
+      </div>
+      {qr && <img src={qr} alt={tr('登入 QR Code')} />}
+      <p role="status">{tr(message)}</p>
+      <button onClick={() => setAttempt((n) => n + 1)}>{tr('更新 QR Code')}</button>
+      <small>{tr('登入會保留在此瀏覽器，直到登出或 QQ 音樂授權到期。')}</small>
+    </Modal>
+  )
 }
 function Page({ kind, params }: { kind: string; params: URLSearchParams }) {
   const id = params.get('id') || ''
   const name = params.get('name') || ''
-  if (Object.hasOwn(stations, kind)) return <Radio group={kind as Group}/>
+  if (Object.hasOwn(stations, kind)) return <Radio group={kind as Group} />
   switch (kind) {
-    case 'local': return <Suspense fallback={<Feedback error={null}/>}><LocalMusic/></Suspense>
-    case 'today': return <Today/>
-    case 'library': case 'likes': return <Library liked={kind === 'likes'}/>
-    case 'collection': return <LibraryIndex/>
-    case 'playlist': case 'own': case 'album': return <RecordPage kind={kind} id={id} name={name} cover={params.get('cover') || ''}/>
-    case 'song': return <SongPage id={id}/>
-    case 'artist': return <ArtistPage id={id} name={name}/>
+    case 'local':
+      return (
+        <Suspense fallback={<Feedback error={null} />}>
+          <LocalMusic />
+        </Suspense>
+      )
+    case 'today':
+      return <Today />
+    case 'library':
+    case 'likes':
+      return <Library liked={kind === 'likes'} />
+    case 'collection':
+      return <LibraryIndex />
+    case 'playlist':
+    case 'own':
+    case 'album':
+      return <RecordPage kind={kind} id={id} name={name} cover={params.get('cover') || ''} />
+    case 'song':
+      return <SongPage id={id} />
+    case 'artist':
+      return <ArtistPage id={id} name={name} />
     case 'search': {
       const type = params.get('type') || ''
-      return <SearchPage keyword={params.get('keyword') || ''} category={Object.hasOwn(categories, type) ? type as Category : 'song'}/>
+      return (
+        <SearchPage
+          keyword={params.get('keyword') || ''}
+          category={Object.hasOwn(categories, type) ? (type as Category) : 'song'}
+        />
+      )
     }
-    default: return <Today home/>
+    default:
+      return <Today home />
   }
 }
 const destinations: [string, string, SymbolName][] = [
-  ['home', '首頁', 'home'], ['today', '新發現', 'browse'], ['radar', '雷達', 'radio'],
-  ['collection', '資料庫', 'library'], ['search', '搜尋', 'search'],
+  ['home', '首頁', 'home'],
+  ['today', '新發現', 'browse'],
+  ['radar', '雷達', 'radio'],
+  ['collection', '資料庫', 'library'],
+  ['search', '搜尋', 'search'],
 ]
 function LibraryIndex() {
   const tr = useText()
-  return <><h1>{tr('資料庫')}</h1><div className="library-index">
-    <a href="#likes"><Glyph name="favorite"/>{tr('我喜歡')}</a>
-    <a href="#library"><Glyph name="playlist"/>{tr('我的歌單')}</a>
-    <a href="#local"><FolderOpen size={20}/>{tr('本機音樂')}</a>
-  </div></>
+  return (
+    <>
+      <h1>{tr('資料庫')}</h1>
+      <div className="library-index">
+        <a href="#likes">
+          <Glyph name="favorite" />
+          {tr('我喜歡')}
+        </a>
+        <a href="#library">
+          <Glyph name="playlist" />
+          {tr('我的歌單')}
+        </a>
+        <a href="#local">
+          <FolderOpen size={20} />
+          {tr('本機音樂')}
+        </a>
+      </div>
+    </>
+  )
 }
 function App() {
   const tr = useText()
-  const failed = useLanguage(s => s.failed)
-  const tab = useSettings(s => s.tab)
-  const guide = useGuide(s => s.open)
+  const failed = useLanguage((s) => s.failed)
+  const tab = useSettings((s) => s.tab)
+  const guide = useGuide((s) => s.open)
   const [hash, setHash] = useState(location.hash)
   const [nav, setNav] = useState(false)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('moff.sidebar') === 'hidden')
@@ -120,12 +172,12 @@ function App() {
   const params = new URLSearchParams(query)
   const account = useAccount()
   const lists = useLists()
-  const track = usePlayer(s => s.panel === 'lyrics' || s.panel === 'now' ? s.tracks[s.index] : undefined)
+  const track = usePlayer((s) => (s.panel === 'lyrics' || s.panel === 'now' ? s.tracks[s.index] : undefined))
   const currentTab = ['library', 'local', 'likes', 'own'].includes(kind) ? 'collection' : kind || 'home'
   useEffect(() => {
     if (kind === 'search' && !query) main.current?.querySelector<HTMLInputElement>('.search input')?.focus()
   }, [kind, query])
-  const panel = usePlayer(s => s.panel)
+  const panel = usePlayer((s) => s.panel)
   useEffect(() => {
     if (!account.data) return
     const controller = new AbortController()
@@ -138,7 +190,9 @@ function App() {
       } catch (error) {
         if (error instanceof LoginRequired && !controller.signal.aborted) {
           cache.setQueryData(['account'], null)
-          cache.removeQueries({ predicate: q => ['library', 'likes', 'own', 'radio'].includes(String(q.queryKey[0])) })
+          cache.removeQueries({
+            predicate: (q) => ['library', 'likes', 'own', 'radio'].includes(String(q.queryKey[0])),
+          })
         }
       }
     }
@@ -186,7 +240,14 @@ function App() {
     const keyboard = (e: KeyboardEvent) => {
       document.documentElement.dataset.input = 'keyboard'
       if (e.key === 'Escape') setNav(false)
-      if (e.isComposing || e.altKey || useSettings.getState().tab || useGuide.getState().open || document.querySelector('.update-notice[open],:popover-open')) return
+      if (
+        e.isComposing ||
+        e.altKey ||
+        useSettings.getState().tab ||
+        useGuide.getState().open ||
+        document.querySelector('.update-notice[open],:popover-open')
+      )
+        return
       if (e.key === 'Escape' && !usePlayer.getState().panel) usePlayer.setState({ rail: '' })
       if ((e.ctrlKey || e.metaKey) && e.key === ',' && usePlayer.getState().panel !== 'login') {
         e.preventDefault()
@@ -198,7 +259,12 @@ function App() {
         main.current?.querySelector<HTMLInputElement>('.search input')?.select()
         return
       }
-      if (!usePreferences.getState().mediaKeys || (e.target as Element).closest('input,select,textarea,[contenteditable]') || usePlayer.getState().panel === 'login') return
+      if (
+        !usePreferences.getState().mediaKeys ||
+        (e.target as Element).closest('input,select,textarea,[contenteditable]') ||
+        usePlayer.getState().panel === 'login'
+      )
+        return
       if (e.code === 'Space' && !e.repeat && !(e.target as Element).closest('button,a')) {
         e.preventDefault()
         toggle()
@@ -210,7 +276,9 @@ function App() {
         else seek(usePlayer.getState().position + 5 * direction)
       }
     }
-    const pointer = () => { document.documentElement.dataset.input = 'pointer' }
+    const pointer = () => {
+      document.documentElement.dataset.input = 'pointer'
+    }
     window.addEventListener('pointerdown', pointer, true)
     window.addEventListener('hashchange', navigate)
     window.addEventListener('keydown', keyboard, true)
@@ -225,50 +293,132 @@ function App() {
     void play([], -1)
     location.hash = 'home'
     cache.setQueryData(['account'], null)
-    cache.removeQueries({ predicate: q => q.queryKey[0] !== 'account' })
+    cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
     await cache.invalidateQueries({ queryKey: ['account'] })
   }
-  return <>
-    {nav && <button className="shade" aria-label={tr('關閉導覽')} onClick={() => setNav(false)}/>}
-    <aside className={`${nav ? 'visible' : ''} ${collapsed ? 'collapsed' : ''}`}>
-      <a className="brand" href="#home" onClick={() => setNav(false)}><img src="/note.svg" alt=""/>MoffMusic</a>
-      <nav onClick={() => setNav(false)}>
-        <a href="#search" className={kind === 'search' ? 'selected' : ''}><Glyph name="search"/>{tr('搜尋')}</a>
-        {destinations.slice(0, 3).map(([id, label, icon]) => <a href={'#' + id} key={id} className={currentTab === id ? 'selected' : ''}>
-          <Glyph name={icon} filled={currentTab === id && icon !== 'radio'}/>{tr(label)}</a>)}
-        <h3>{tr('資料庫')}</h3>
-        <a className={kind === 'likes' ? 'selected' : ''} href="#likes"><Glyph name="favorite"/>{tr('我喜歡')}</a>
-        <a className={kind === 'library' ? 'selected' : ''} href="#library"><Glyph name="library"/>{tr('我的歌單')}</a>
-        <a className={kind === 'local' ? 'selected' : ''} href="#local"><FolderOpen/>{tr('本機音樂')}</a>
-        {!!lists.data?.length && <h3>{tr('播放清單')}</h3>}
-        {lists.data?.map(p => <a key={p.id} className={params.get('id') === p.id ? 'selected' : ''} href={playlistLink(p)}><Cover src={p.cover}/><span>{tr(p.name)}</span></a>)}
+  return (
+    <>
+      {nav && <button className="shade" aria-label={tr('關閉導覽')} onClick={() => setNav(false)} />}
+      <aside className={`${nav ? 'visible' : ''} ${collapsed ? 'collapsed' : ''}`}>
+        <a className="brand" href="#home" onClick={() => setNav(false)}>
+          <img src="/note.svg" alt="" />
+          MoffMusic
+        </a>
+        <nav onClick={() => setNav(false)}>
+          <a href="#search" className={kind === 'search' ? 'selected' : ''}>
+            <Glyph name="search" />
+            {tr('搜尋')}
+          </a>
+          {destinations.slice(0, 3).map(([id, label, icon]) => (
+            <a href={'#' + id} key={id} className={currentTab === id ? 'selected' : ''}>
+              <Glyph name={icon} filled={currentTab === id && icon !== 'radio'} />
+              {tr(label)}
+            </a>
+          ))}
+          <h3>{tr('資料庫')}</h3>
+          <a className={kind === 'likes' ? 'selected' : ''} href="#likes">
+            <Glyph name="favorite" />
+            {tr('我喜歡')}
+          </a>
+          <a className={kind === 'library' ? 'selected' : ''} href="#library">
+            <Glyph name="library" />
+            {tr('我的歌單')}
+          </a>
+          <a className={kind === 'local' ? 'selected' : ''} href="#local">
+            <FolderOpen />
+            {tr('本機音樂')}
+          </a>
+          {!!lists.data?.length && <h3>{tr('播放清單')}</h3>}
+          {lists.data?.map((p) => (
+            <a key={p.id} className={params.get('id') === p.id ? 'selected' : ''} href={playlistLink(p)}>
+              <Cover src={p.cover} />
+              <span>{tr(p.name)}</span>
+            </a>
+          ))}
+        </nav>
+        <div className="account">
+          <CircleUserRound />
+          {account.data ? (
+            <>
+              <span>{tr(account.data.nickname || account.data.nick || 'QQ 音樂')}</span>
+              <button onClick={() => logout().catch((e) => usePlayer.setState({ notice: e.message }))}>
+                {tr('登出')}
+              </button>
+            </>
+          ) : (
+            <LoginButton />
+          )}
+        </div>
+      </aside>
+      <main ref={main}>
+        <div className="top">
+          <button
+            title={tr('導覽')}
+            className="menu"
+            onClick={() => {
+              if (matchMedia('(max-width: 900px)').matches) return setNav(true)
+              localStorage.setItem('moff.sidebar', collapsed ? 'visible' : 'hidden')
+              setCollapsed(!collapsed)
+            }}
+          >
+            <PanelLeft size={19} />
+          </button>
+          {!!kind && kind !== 'home' && (
+            <button title={tr('返回')} onClick={() => (depth.current ? history.back() : (location.hash = 'home'))}>
+              <ChevronLeft />
+            </button>
+          )}
+          <SearchBar
+            key={params.get('keyword')}
+            keyword={params.get('keyword') || ''}
+            category={params.get('type') || 'song'}
+          />
+          <button
+            className="preferences-link"
+            title={tr('設定')}
+            onClick={() => useSettings.setState({ tab: 'appearance' })}
+          >
+            <SettingsIcon size={20} />
+          </button>
+        </div>
+        {failed && (
+          <button onClick={() => changeLanguage(useLanguage.getState().locale)}>OpenCC 字典載入失敗，重新載入</button>
+        )}
+        <article key={hash}>
+          <Page kind={kind} params={params} />
+        </article>
+      </main>
+      <SidePlayer />
+      <Transport />
+      <nav className="mobile-tabs" aria-label={tr('主要導覽')}>
+        {destinations.map(([id, label, icon]) => (
+          <a
+            key={id}
+            href={'#' + id}
+            aria-current={id === currentTab ? 'page' : undefined}
+            onClick={() => {
+              if (id === 'search') main.current?.querySelector<HTMLInputElement>('.search input')?.focus()
+              if (id === currentTab) main.current?.scrollTo(0, 0)
+            }}
+          >
+            <Glyph name={icon} size={22} filled={icon === 'home' || icon === 'browse'} />
+            {tr(label)}
+          </a>
+        ))}
       </nav>
-      <div className="account"><CircleUserRound/>{account.data ? <><span>{tr(account.data.nickname || account.data.nick || 'QQ 音樂')}</span>
-        <button onClick={() => logout().catch(e => usePlayer.setState({ notice: e.message }))}>{tr('登出')}</button></> : <LoginButton/>}</div>
-    </aside>
-    <main ref={main}><div className="top"><button title={tr('導覽')} className="menu" onClick={() => {
-      if (matchMedia('(max-width: 900px)').matches) return setNav(true)
-      localStorage.setItem('moff.sidebar', collapsed ? 'visible' : 'hidden')
-      setCollapsed(!collapsed)
-    }}><PanelLeft size={19}/></button>
-      {!!kind && kind !== 'home' && <button title={tr('返回')} onClick={() => depth.current ? history.back() : location.hash = 'home'}><ChevronLeft/></button>}
-      <SearchBar key={params.get('keyword')} keyword={params.get('keyword') || ''} category={params.get('type') || 'song'}/>
-      <button className="preferences-link" title={tr('設定')} onClick={() => useSettings.setState({ tab: 'appearance' })}><SettingsIcon size={20}/></button></div>
-      {failed && <button onClick={() => changeLanguage(useLanguage.getState().locale)}>OpenCC 字典載入失敗，重新載入</button>}
-      <article key={hash}><Page kind={kind} params={params}/></article></main>
-    <SidePlayer/>
-    <Transport/>
-    <nav className="mobile-tabs" aria-label={tr('主要導覽')}>{destinations.map(([id, label, icon]) =>
-      <a key={id} href={'#' + id} aria-current={id === currentTab ? 'page' : undefined} onClick={() => {
-        if (id === 'search') main.current?.querySelector<HTMLInputElement>('.search input')?.focus()
-        if (id === currentTab) main.current?.scrollTo(0, 0)
-      }}><Glyph name={icon} size={22} filled={icon === 'home' || icon === 'browse'}/>{tr(label)}</a>)}</nav>
-    {track && <LyricsPage track={track}/>}
-    {panel === 'queue' && <QueuePanel/>}
-    {panel === 'login' && <Login/>}
-    {tab && <Settings tab={tab}/>}
-    {guide && <Welcome/>}
-    <UpdateNotice blocked={guide || !!tab || !!panel}/>
-  </>
+      {track && <LyricsPage track={track} />}
+      {panel === 'queue' && <QueuePanel />}
+      {panel === 'login' && <Login />}
+      {tab && <Settings tab={tab} />}
+      {guide && <Welcome />}
+      <UpdateNotice blocked={guide || !!tab || !!panel} />
+    </>
+  )
 }
-createRoot(document.getElementById('root')!).render(<QueryClientProvider client={cache}><FavoritesProvider><App/></FavoritesProvider></QueryClientProvider>)
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={cache}>
+    <FavoritesProvider>
+      <App />
+    </FavoritesProvider>
+  </QueryClientProvider>,
+)

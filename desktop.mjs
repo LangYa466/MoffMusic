@@ -31,17 +31,22 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', raise)
   app.on('activate', raise)
-  app.on('before-quit', () => { quitting = true })
+  app.on('before-quit', () => {
+    quitting = true
+  })
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
     server?.close()
     server?.closeAllConnections()
   })
-  app.whenReady().then(launch).catch(error => {
-    if (offscreen) console.error(error)
-    else dialog.showErrorBox('MoffMusic', `無法啟動播放器：${error.message}`)
-    app.exit(1)
-  })
+  app
+    .whenReady()
+    .then(launch)
+    .catch((error) => {
+      if (offscreen) console.error(error)
+      else dialog.showErrorBox('MoffMusic', `無法啟動播放器：${error.message}`)
+      app.exit(1)
+    })
 }
 
 async function launch() {
@@ -62,32 +67,61 @@ async function launch() {
     done({ requestHeaders: details.requestHeaders })
   })
   profile.cookies.on('changed', (_event, cookie) => {
-    if (cookie.name === 'qqmusic_session') void profile.cookies.flushStore().catch(() => console.warn('Unable to persist account state'))
+    if (cookie.name === 'qqmusic_session')
+      void profile.cookies.flushStore().catch(() => console.warn('Unable to persist account state'))
   })
-  Menu.setApplicationMenu(mac ? Menu.buildFromTemplate([
-    { role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
-    { role: 'help', submenu: [{ label: 'MoffMusic', click: () => shell.openExternal(project) }] },
-  ]) : null)
+  Menu.setApplicationMenu(
+    mac
+      ? Menu.buildFromTemplate([
+          { role: 'appMenu' },
+          { role: 'editMenu' },
+          { role: 'viewMenu' },
+          { role: 'windowMenu' },
+          { role: 'help', submenu: [{ label: 'MoffMusic', click: () => shell.openExternal(project) }] },
+        ])
+      : null,
+  )
   window = new BrowserWindow({
-    width: 1260, height: 830, minWidth: 680, minHeight: 480, show: false,
+    width: 1260,
+    height: 830,
+    minWidth: 680,
+    minHeight: 480,
+    show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#19191b' : '#ffffff',
     icon: join(app.getAppPath(), 'build', 'icon.png'),
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      offscreen,
       additionalArguments: linuxMedia ? ['--moff-mpris'] : [],
-      preload: join(app.getAppPath(), 'preload.cjs') },
+      preload: join(app.getAppPath(), 'preload.cjs'),
+    },
   })
   const contents = window.webContents
-  if (mac) window.on('close', event => {
-    if (!quitting && !offscreen) {
-      event.preventDefault()
-      window.hide()
-    }
-  })
+  if (mac)
+    window.on('close', (event) => {
+      if (!quitting && !offscreen) {
+        event.preventDefault()
+        window.hide()
+      }
+    })
   if (linuxMedia) {
-    const player = startMpris({ directory, raise, quit: () => app.quit(),
-      send: (action, value) => { if (!contents.isDestroyed()) contents.send('media:command', action, value) } })
+    const player = startMpris({
+      directory,
+      raise,
+      quit: () => app.quit(),
+      send: (action, value) => {
+        if (!contents.isDestroyed()) contents.send('media:command', action, value)
+      },
+    })
     ipcMain.on('media:state', (event, data) => {
-      if (event.sender === contents && event.senderFrame === contents.mainFrame && new URL(event.senderFrame.url).origin === origin) player.publish(data)
+      if (
+        event.sender === contents &&
+        event.senderFrame === contents.mainFrame &&
+        new URL(event.senderFrame.url).origin === origin
+      )
+        player.publish(data)
     })
     app.once('will-quit', player.dispose)
   }
@@ -114,7 +148,14 @@ async function launch() {
       }
       throw new Error('Desktop view did not initialize: ' + document.body.innerText.slice(0, 120))
     })()`)
-    if (result.title !== 'MoffMusic' || result.api !== 200 || !result.sandbox || !result.guide || result.version !== app.getVersion()) throw new Error(JSON.stringify(result))
+    if (
+      result.title !== 'MoffMusic' ||
+      result.api !== 200 ||
+      !result.sandbox ||
+      !result.guide ||
+      result.version !== app.getVersion()
+    )
+      throw new Error(JSON.stringify(result))
     if (process.argv.includes('--verify-updates')) {
       if (!checkUpdates) throw new Error('Auto-update not available for this package')
       const checked = await checkUpdates()

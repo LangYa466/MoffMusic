@@ -13,32 +13,35 @@ const require = createRequire(import.meta.url)
 const { handleRequest } = require('@yakult-green-tea/qq-music-api/serverless')
 const { createMqttListenOver } = require('@yakult-green-tea/qq-music-api/mqtt')
 
-const listen = createMqttListenOver((url, protocol, events) => new Promise((resolve, reject) => {
-  const socket = new WebSocket(url, protocol)
-  socket.binaryType = 'arraybuffer'
-  const timeout = setTimeout(() => socket.close(), 12000)
-  socket.onopen = () => {
-    clearTimeout(timeout)
-    resolve(socket)
-  }
-  socket.onmessage = event => events.message(new Uint8Array(event.data))
-  socket.onerror = event => {
-    reject(event.error)
-    if (socket.readyState === WebSocket.OPEN) events.error(event.error)
-  }
-  socket.onclose = () => {
-    clearTimeout(timeout)
-    reject(new Error('Connection closed'))
-    events.close()
-  }
-}))
+const listen = createMqttListenOver(
+  (url, protocol, events) =>
+    new Promise((resolve, reject) => {
+      const socket = new WebSocket(url, protocol)
+      socket.binaryType = 'arraybuffer'
+      const timeout = setTimeout(() => socket.close(), 12000)
+      socket.onopen = () => {
+        clearTimeout(timeout)
+        resolve(socket)
+      }
+      socket.onmessage = (event) => events.message(new Uint8Array(event.data))
+      socket.onerror = (event) => {
+        reject(event.error)
+        if (socket.readyState === WebSocket.OPEN) events.error(event.error)
+      }
+      socket.onclose = () => {
+        clearTimeout(timeout)
+        reject(new Error('Connection closed'))
+        events.close()
+      }
+    }),
+)
 
 const codes = new Map()
 const qqRelay = {
   async open(id, image, ttl) {
     if (codes.has(id)) return codes.get(id).listener.ready
     const events = []
-    const listener = listen(id, event => events.push(event), ttl)
+    const listener = listen(id, (event) => events.push(event), ttl)
     const timer = setTimeout(() => qqRelay.close(id), ttl).unref()
     codes.set(id, { image, listener, events, timer })
     try {
@@ -48,8 +51,12 @@ const qqRelay = {
       throw error
     }
   },
-  async image(id) { return codes.get(id).image },
-  async poll(id) { return codes.get(id).events },
+  async image(id) {
+    return codes.get(id).image
+  },
+  async poll(id) {
+    return codes.get(id).events
+  },
   async close(id) {
     const slot = codes.get(id)
     if (!slot) return
@@ -72,10 +79,24 @@ function localKey(directory) {
 
 const root = dirname(fileURLToPath(import.meta.url))
 const reads = new Set([
-  '/search', '/recommend/playlists', '/recommend/radar', '/user/daily-songs',
-  '/user/guess-you-like', '/user/playlist', '/user/playlist-detail', '/user/liked-songs',
-  '/singer/songs', '/singer/detail', '/getAlbumInfo', '/getLyric', '/login/status',
-  '/login/qr/key', '/login/qr/create', '/login/qr/check', '/login/qr/cancel', '/logout',
+  '/search',
+  '/recommend/playlists',
+  '/recommend/radar',
+  '/user/daily-songs',
+  '/user/guess-you-like',
+  '/user/playlist',
+  '/user/playlist-detail',
+  '/user/liked-songs',
+  '/singer/songs',
+  '/singer/detail',
+  '/getAlbumInfo',
+  '/getLyric',
+  '/login/status',
+  '/login/qr/key',
+  '/login/qr/create',
+  '/login/qr/check',
+  '/login/qr/cancel',
+  '/logout',
 ])
 const detail = /^\/(getSongInfo|getMusicPlay|getSongListDetail)\/[A-Za-z0-9]+$/
 const app = express()
@@ -89,7 +110,11 @@ app.use((req, res, next) => {
   if (desktopKey && req.get('X-Moff-Desktop') !== desktopKey) return res.sendStatus(403)
   res.set('X-Frame-Options', 'DENY')
   res.set('Referrer-Policy', 'no-referrer')
-  if (desktopKey) res.set('Content-Security-Policy', "default-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+  if (desktopKey)
+    res.set(
+      'Content-Security-Policy',
+      "default-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    )
   next()
 })
 app.use('/opencc', express.static(resolve(dirname(require.resolve('opencc-wasm')), '../data'), { maxAge: '1d' }))
@@ -104,8 +129,15 @@ function playbackUrl(entry, quality) {
   if (expected && delivered && delivered !== expected) return null
   if (typeof entry.url !== 'string') return null
   const url = URL.parse(entry.url.replace(/^http:/, 'https:').replace(/^\/\//, 'https://'))
-  if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
-      !/\.(qq\.com|gtimg\.cn|qqmusic\.com)$/.test(url.hostname)) return null
+  if (
+    !url ||
+    url.protocol !== 'https:' ||
+    url.port ||
+    url.username ||
+    url.password ||
+    !/\.(qq\.com|gtimg\.cn|qqmusic\.com)$/.test(url.hostname)
+  )
+    return null
   return url
 }
 
@@ -128,8 +160,12 @@ async function fetchAudio(source, range, signal) {
     if (response) {
       const type = response.headers.get('content-type') || ''
       const encoding = response.headers.get('content-encoding')
-      if ((response.status === 200 || response.status === 206) && response.body &&
-          !/^(text\/|application\/json)/i.test(type) && (!encoding || encoding.toLowerCase() === 'identity')) {
+      if (
+        (response.status === 200 || response.status === 206) &&
+        response.body &&
+        !/^(text\/|application\/json)/i.test(type) &&
+        (!encoding || encoding.toLowerCase() === 'identity')
+      ) {
         source.url = url
         return response
       }
@@ -190,11 +226,15 @@ app.use('/api', async (req, res) => {
   const url = new URL(`http://127.0.0.1${req.url}`)
   url.searchParams.delete('cookie')
   const generation = accountGeneration
-  const response = await handleRequest(new Request(url, {
-    method: req.method,
-    headers: { cookie: req.headers.cookie || '', 'content-type': 'application/json' },
-    body: write ? JSON.stringify(req.body) : undefined,
-  }), env, { qqRelay })
+  const response = await handleRequest(
+    new Request(url, {
+      method: req.method,
+      headers: { cookie: req.headers.cookie || '', 'content-type': 'application/json' },
+      body: write ? JSON.stringify(req.body) : undefined,
+    }),
+    env,
+    { qqRelay },
+  )
   const cookie = response.headers.get('set-cookie')
   if (cookie) {
     if (req.path === '/logout' || req.path === '/login/qr/check') accountGeneration++
@@ -220,7 +260,10 @@ app.use('/api', async (req, res) => {
     const rotation = result.data
     if (rotation?.rotated && generation === accountGeneration) {
       res.cookie('qqmusic_session', rotation.token, {
-        httpOnly: true, sameSite: 'lax', path: '/api', expires: new Date(rotation.expiresAt),
+        httpOnly: true,
+        sameSite: 'lax',
+        path: '/api',
+        expires: new Date(rotation.expiresAt),
       })
     }
     return res.status(response.status).json({ code: result.code })
@@ -233,7 +276,12 @@ export async function startServer({ directory, port, key, dev = false }) {
   env = { QQ_SESSION_SECRET: process.env.QQ_SESSION_SECRET || localKey(directory) }
   if (dev) {
     const { createServer } = await import('vite')
-    const vite = await createServer({ server: { middlewareMode: true, fs: { deny: ['**/.auth-state/**', '**/test-results/**', '**/.env*', '**/.git/**'] } } })
+    const vite = await createServer({
+      server: {
+        middlewareMode: true,
+        fs: { deny: ['**/.auth-state/**', '**/test-results/**', '**/.env*', '**/.git/**'] },
+      },
+    })
     app.use(vite.middlewares)
   } else {
     app.use(express.static(resolve(root, 'dist')))
@@ -243,6 +291,10 @@ export async function startServer({ directory, port, key, dev = false }) {
   return server
 }
 if (!process.versions.electron && process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = await startServer({ directory: resolve(root, '.auth-state'), port: Number(process.env.PORT || 5173), dev: process.argv.includes('--dev') })
+  const server = await startServer({
+    directory: resolve(root, '.auth-state'),
+    port: Number(process.env.PORT || 5173),
+    dev: process.argv.includes('--dev'),
+  })
   console.log(`MoffMusic http://127.0.0.1:${server.address().port}`)
 }

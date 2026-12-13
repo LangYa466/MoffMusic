@@ -8,14 +8,39 @@ import { useLanguage } from './language'
 const audio = new Audio()
 const storedVolume = Number(localStorage.getItem('moff.volume') ?? 0.75)
 audio.volume = storedVolume >= 0 && storedVolume <= 1 ? storedVolume : 0.75
-const initialMode = modes.find(m => m === localStorage.getItem('moff.mode')) ?? '列表循環'
-export const usePlayer = create<Queue & {
-  playing: boolean; loading: boolean; error: string; notice: string; position: number; duration: number; volume: number
-  panel: 'lyrics' | 'now' | 'queue' | 'login' | ''; files: Song[]; sleepAt: number
-  rail: 'lyrics' | 'queue' | ''
-}>(() => ({ tracks: [], index: -1, history: [], mode: initialMode, playing: false, notice: '', rail: '',
+const initialMode = modes.find((m) => m === localStorage.getItem('moff.mode')) ?? '列表循環'
+export const usePlayer = create<
+  Queue & {
+    playing: boolean
+    loading: boolean
+    error: string
+    notice: string
+    position: number
+    duration: number
+    volume: number
+    panel: 'lyrics' | 'now' | 'queue' | 'login' | ''
+    files: Song[]
+    sleepAt: number
+    rail: 'lyrics' | 'queue' | ''
+  }
+>(() => ({
+  tracks: [],
+  index: -1,
+  history: [],
+  mode: initialMode,
+  playing: false,
+  notice: '',
+  rail: '',
   shuffle: localStorage.getItem('moff.shuffle') === 'true' || localStorage.getItem('moff.mode') === '隨機播放',
-  loading: false, error: '', position: 0, duration: 0, volume: audio.volume, panel: '', files: [], sleepAt: 0 }))
+  loading: false,
+  error: '',
+  position: 0,
+  duration: 0,
+  volume: audio.volume,
+  panel: '',
+  files: [],
+  sleepAt: 0,
+}))
 const { getState: state, setState: update } = usePlayer
 let pending: AbortController | undefined
 let loginResume = false
@@ -36,13 +61,14 @@ export function sleepAfter(minutes: number) {
   clearTimeout(sleepTimer)
   const delay = minutes * 60000
   update({ sleepAt: minutes ? Date.now() + delay : 0 })
-  if (minutes) sleepTimer = window.setTimeout(() => {
-    waiting++
-    pending?.abort()
-    audio.pause()
-    loginResume = false
-    update({ sleepAt: 0, loading: false, notice: '睡眠計時結束，已暫停播放' })
-  }, delay)
+  if (minutes)
+    sleepTimer = window.setTimeout(() => {
+      waiting++
+      pending?.abort()
+      audio.pause()
+      loginResume = false
+      update({ sleepAt: 0, loading: false, notice: '睡眠計時結束，已暫停播放' })
+    }, delay)
 }
 
 function playbackSettings() {
@@ -56,12 +82,24 @@ function mediaInfo() {
   const { tracks, index } = state()
   const track = tracks[index]
   const t = useLanguage.getState().convert
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = track ? new MediaMetadata({
-    title: t(track.name), artist: t(track.artists.map(a => a.name).join('、')), album: t(track.album.name),
-    artwork: track.album.cover ? [{ src: track.album.cover }] : [],
-  }) : null
-  const info = track ? { id: track.mid, title: t(track.name), artists: track.artists.map(a => t(a.name)),
-    album: t(track.album.name), art: track.local ? '' : track.album.cover } : null
+  if ('mediaSession' in navigator)
+    navigator.mediaSession.metadata = track
+      ? new MediaMetadata({
+          title: t(track.name),
+          artist: t(track.artists.map((a) => a.name).join('、')),
+          album: t(track.album.name),
+          artwork: track.album.cover ? [{ src: track.album.cover }] : [],
+        })
+      : null
+  const info = track
+    ? {
+        id: track.mid,
+        title: t(track.name),
+        artists: track.artists.map((a) => t(a.name)),
+        album: t(track.album.name),
+        art: track.local ? '' : track.album.cover,
+      }
+    : null
   syncTransport({ track: info })
   if (window.linuxPlayer && info && track.local && track.album.cover) {
     const image = new Image()
@@ -70,16 +108,19 @@ function mediaInfo() {
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 384
       canvas.getContext('2d')!.drawImage(image, 0, 0, 384, 384)
-      canvas.toBlob(async blob => {
+      canvas.toBlob(async (blob) => {
         if (!blob) return
         const cover = new Uint8Array(await blob.arrayBuffer())
-        if (state().tracks[state().index] === track && useLanguage.getState().convert === t) syncTransport({ track: { ...info, cover } })
+        if (state().tracks[state().index] === track && useLanguage.getState().convert === t)
+          syncTransport({ track: { ...info, cover } })
       })
     }
     image.src = track.album.cover
   }
 }
-useLanguage.subscribe((next, prev) => { if (next.convert !== prev.convert) mediaInfo() })
+useLanguage.subscribe((next, prev) => {
+  if (next.convert !== prev.convert) mediaInfo()
+})
 usePreferences.subscribe((next, prev) => {
   if (next.sound !== prev.sound) applySound?.(next.sound)
   if (next.speed !== prev.speed || next.pitch !== prev.pitch) playbackSettings()
@@ -98,7 +139,10 @@ audio.onpause = () => {
   if (!audio.paused) return
   update({ playing: false })
 }
-audio.onended = () => { skip(1, true); syncTransport() }
+audio.onended = () => {
+  skip(1, true)
+  syncTransport()
+}
 audio.onerror = () => {
   if (audio.error) update({ loading: false, playing: false, error: '無法播放這個音訊，請檢查網路或改播其他歌曲。' })
 }
@@ -113,8 +157,8 @@ async function appendPage(current: Feed) {
     const page = await station(current.group, current.page, current.controller.signal)
     if (feed !== current) return
     const { tracks } = state()
-    const seen = new Set(tracks.map(t => t.mid))
-    const added = page.tracks.filter(t => {
+    const seen = new Set(tracks.map((t) => t.mid))
+    const added = page.tracks.filter((t) => {
       if (seen.has(t.mid)) return false
       seen.add(t.mid)
       return true
@@ -147,9 +191,18 @@ async function playCurrent(tracks: Song[], index: number, history: number[], aut
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
-  update(s => ({ tracks, index, history, position: 0, duration: track?.duration || 0, playing: false, loading: !!track && autoplay, error: '',
+  update((s) => ({
+    tracks,
+    index,
+    history,
+    position: 0,
+    duration: track?.duration || 0,
+    playing: false,
+    loading: !!track && autoplay,
+    error: '',
     rail: !track && s.rail === 'lyrics' ? '' : s.rail,
-    panel: !track && (s.panel === 'lyrics' || s.panel === 'now') ? '' : s.panel }))
+    panel: !track && (s.panel === 'lyrics' || s.panel === 'now') ? '' : s.panel,
+  }))
   mediaInfo()
   if (!track || !request || !autoplay) return
   if (feed && tracks.length - index - 1 <= 2) feed.loading ??= appendPage(feed)
@@ -163,9 +216,17 @@ async function playCurrent(tracks: Song[], index: number, history: number[], aut
   } catch (error) {
     if (request.signal.aborted) return
     loginResume = error instanceof LoginRequired
-    update({ loading: false, playing: false, error: error instanceof DOMException && error.name === 'NotAllowedError'
-      ? '瀏覽器已暫停自動播放，請點播放繼續。' : error instanceof Error ? error.message : '目前無法播放',
-      ...(loginResume && { panel: 'login' as const }) })
+    update({
+      loading: false,
+      playing: false,
+      error:
+        error instanceof DOMException && error.name === 'NotAllowedError'
+          ? '瀏覽器已暫停自動播放，請點播放繼續。'
+          : error instanceof Error
+            ? error.message
+            : '目前無法播放',
+      ...(loginResume && { panel: 'login' as const }),
+    })
   }
 }
 export function loginComplete() {
@@ -179,9 +240,10 @@ export function toggle() {
   enableAudio()
   if (error || !audio.getAttribute('src')) return void play(tracks, index, history)
   const request = pending
-  if (audio.paused) void audio.play().catch(error => {
-    if (request === pending && error.name !== 'AbortError') update({ error: '無法繼續播放，請重試。' })
-  })
+  if (audio.paused)
+    void audio.play().catch((error) => {
+      if (request === pending && error.name !== 'AbortError') update({ error: '無法繼續播放，請重試。' })
+    })
   else audio.pause()
 }
 export function skip(direction: 1 | -1, ended = false) {
@@ -226,9 +288,11 @@ export function setShuffle(shuffle: boolean) {
 export function enqueue(track: Song, next: boolean) {
   const { tracks, index, history } = state()
   if (!tracks.length) return void play([track], 0, [], false)
-  update({ tracks: tracks.toSpliced(next ? index + 1 : tracks.length, 0, track),
-    history: next ? history.map(i => i > index ? i + 1 : i) : history,
-    notice: next ? '已排在下一首' : '已加入播放列表' })
+  update({
+    tracks: tracks.toSpliced(next ? index + 1 : tracks.length, 0, track),
+    history: next ? history.map((i) => (i > index ? i + 1 : i)) : history,
+    notice: next ? '已排在下一首' : '已加入播放列表',
+  })
 }
 export function move(position: number, direction: 1 | -1) {
   update(moveAt(state(), position, direction))
@@ -262,12 +326,22 @@ function syncTransport(extra: Record<string, unknown> = {}) {
       session.setPositionState({ duration, playbackRate: rate, position: Math.min(duration, Math.max(0, position)) })
     } else session.setPositionState()
   }
-  window.linuxPlayer?.publish({ ...extra, status: active ? (playing ? 'Playing' : 'Paused') : 'Stopped',
-    position, duration, rate, volume, shuffle, loop: mode === loops.Track ? 'Track' : mode === loops.Playlist ? 'Playlist' : 'None' })
+  window.linuxPlayer?.publish({
+    ...extra,
+    status: active ? (playing ? 'Playing' : 'Paused') : 'Stopped',
+    position,
+    duration,
+    rate,
+    volume,
+    shuffle,
+    loop: mode === loops.Track ? 'Track' : mode === loops.Playlist ? 'Playlist' : 'None',
+  })
 }
 function command(name: string, value?: unknown) {
   switch (name) {
-    case 'play': if (audio.paused) toggle(); break
+    case 'play':
+      if (audio.paused) toggle()
+      break
     case 'pause':
       waiting++
       if (state().loading) {
@@ -276,9 +350,15 @@ function command(name: string, value?: unknown) {
       }
       audio.pause()
       break
-    case 'playpause': toggle(); break
-    case 'next': skip(1); break
-    case 'previous': skip(-1); break
+    case 'playpause':
+      toggle()
+      break
+    case 'next':
+      skip(1)
+      break
+    case 'previous':
+      skip(-1)
+      break
     case 'stop':
       waiting++
       stopped = true
@@ -289,7 +369,9 @@ function command(name: string, value?: unknown) {
       update({ loading: false, playing: false })
       syncTransport()
       break
-    case 'seekto': if (typeof value === 'number') seek(value); break
+    case 'seekto':
+      if (typeof value === 'number') seek(value)
+      break
     case 'seekby':
       if (typeof value === 'number') {
         const target = audio.currentTime + value
@@ -297,8 +379,12 @@ function command(name: string, value?: unknown) {
         else seek(target)
       }
       break
-    case 'volume': if (typeof value === 'number' && Number.isFinite(value)) volume(Math.max(0, Math.min(1, value))); break
-    case 'shuffle': if (typeof value === 'boolean') setShuffle(value); break
+    case 'volume':
+      if (typeof value === 'number' && Number.isFinite(value)) volume(Math.max(0, Math.min(1, value)))
+      break
+    case 'shuffle':
+      if (typeof value === 'boolean') setShuffle(value)
+      break
     case 'rate':
       if (value === 0) audio.pause()
       else if (typeof value === 'number' && value >= 0.5 && value <= 2) configure({ speed: value })
@@ -313,10 +399,19 @@ function command(name: string, value?: unknown) {
 }
 usePlayer.subscribe((next, prev) => {
   if ((next.playing && !prev.playing) || next.tracks[next.index] !== prev.tracks[prev.index]) stopped = false
-  if (next.playing !== prev.playing || next.duration !== prev.duration || next.volume !== prev.volume || next.shuffle !== prev.shuffle || next.mode !== prev.mode) syncTransport()
+  if (
+    next.playing !== prev.playing ||
+    next.duration !== prev.duration ||
+    next.volume !== prev.volume ||
+    next.shuffle !== prev.shuffle ||
+    next.mode !== prev.mode
+  )
+    syncTransport()
 })
 audio.onseeked = () => syncTransport({ seeked: true })
-audio.onwaiting = () => { if (!audio.paused) update({ playing: false }) }
+audio.onwaiting = () => {
+  if (!audio.paused) update({ playing: false })
+}
 window.linuxPlayer?.listen(command)
 if ('mediaSession' in navigator) {
   const session = navigator.mediaSession
@@ -325,8 +420,8 @@ if ('mediaSession' in navigator) {
   session.setActionHandler('stop', () => command('stop'))
   session.setActionHandler('previoustrack', () => command('previous'))
   session.setActionHandler('nexttrack', () => command('next'))
-  session.setActionHandler('seekto', event => command('seekto', event.seekTime))
-  session.setActionHandler('seekbackward', event => command('seekby', -(event.seekOffset ?? 10)))
-  session.setActionHandler('seekforward', event => command('seekby', event.seekOffset ?? 10))
+  session.setActionHandler('seekto', (event) => command('seekto', event.seekTime))
+  session.setActionHandler('seekbackward', (event) => command('seekby', -(event.seekOffset ?? 10)))
+  session.setActionHandler('seekforward', (event) => command('seekby', event.seekOffset ?? 10))
 }
 mediaInfo()

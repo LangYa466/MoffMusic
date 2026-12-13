@@ -11,8 +11,12 @@ const manifest = platform === 'linux' ? 'latest-linux.yml' : 'latest.yml'
 const feed = load(readFileSync(join(directory, manifest), 'utf8'))
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 assert.equal(feed.version, version)
-const expected = platform === 'linux' ? `MoffMusic-${version}-linux-x86_64.AppImage` : `MoffMusic-${version}-windows-x64-setup.exe`
-assert.ok(feed.files.some(file => file.url === expected), `${manifest} does not contain ${expected}`)
+const expected =
+  platform === 'linux' ? `MoffMusic-${version}-linux-x86_64.AppImage` : `MoffMusic-${version}-windows-x64-setup.exe`
+assert.ok(
+  feed.files.some((file) => file.url === expected),
+  `${manifest} does not contain ${expected}`,
+)
 for (const file of feed.files) {
   assert.equal(file.url, basename(file.url))
   const asset = join(directory, file.url)

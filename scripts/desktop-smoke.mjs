@@ -16,7 +16,9 @@ try {
   args.push('--smoke-test')
   if (process.argv.includes('--verify-updates')) args.push('--verify-updates')
   const run = spawnSync(executable, args, {
-    env: { ...process.env, DISPLAY: '', WAYLAND_DISPLAY: '' }, encoding: 'utf8', timeout: 30000,
+    env: { ...process.env, DISPLAY: '', WAYLAND_DISPLAY: '' },
+    encoding: 'utf8',
+    timeout: 30000,
   })
   if (run.error) throw run.error
   if (run.status !== 0) console.error(run.stderr)

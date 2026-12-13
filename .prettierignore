@@ -1,0 +1,10 @@
+build/
+dist/
+release/
+test-results/
+.auth-state/
+licenses/
+media/
+patches/
+package-lock.json
+*.md

@@ -24,10 +24,11 @@ function auxiliaryLines(value: unknown) {
   if (value.includes('[')) return timedLines(value)
   let decoded: string
   try {
-    const bytes = Uint8Array.from(atob(value), c => c.charCodeAt(0))
+    const bytes = Uint8Array.from(atob(value), (c) => c.charCodeAt(0))
     decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch (error) {
-    if (error instanceof TypeError || error instanceof DOMException && error.name === 'InvalidCharacterError') return []
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === 'InvalidCharacterError'))
+      return []
     throw error
   }
   return timedLines(decoded)
@@ -35,9 +36,10 @@ function auxiliaryLines(value: unknown) {
 
 function align(lines: LyricLine[], auxiliary: TimedLine[], field: 'translatedLyric' | 'romanLyric') {
   if (!auxiliary.length) return
-  const entries = auxiliary.filter(l => l.words)
+  const entries = auxiliary.filter((l) => l.words)
   // Only allow rounding drift when the whole stream agrees in order and timing.
-  const ordered = entries.length === lines.length && entries.every((entry, i) => Math.abs(entry.start - lines[i].startTime) <= 500)
+  const ordered =
+    entries.length === lines.length && entries.every((entry, i) => Math.abs(entry.start - lines[i].startTime) <= 500)
   let cursor = 0
   for (const [index, line] of lines.entries()) {
     if (!ordered) {
@@ -51,23 +53,35 @@ function align(lines: LyricLine[], auxiliary: TimedLine[], field: 'translatedLyr
         cursor++
       }
       const next = lines[index + 1]
-      if (distance > 80 || next && Math.abs(entries[cursor].start - next.startTime) < distance) continue
+      if (distance > 80 || (next && Math.abs(entries[cursor].start - next.startTime) < distance)) continue
     }
     const { words } = entries[cursor++]
     if (words !== '//') line[field] = words
   }
 }
 
-export function parseLyrics(input: string, translation: unknown = '', duration = 0, romanization: unknown = ''): LyricLine[] {
+export function parseLyrics(
+  input: string,
+  translation: unknown = '',
+  duration = 0,
+  romanization: unknown = '',
+): LyricLine[] {
   const original = timedLines(input)
   const translations = auxiliaryLines(translation)
-  const lines = original.some(l => l.words) ? original : translations
+  const lines = original.some((l) => l.words) ? original : translations
   const result: LyricLine[] = []
   for (const [index, { start: startTime, words }] of lines.entries()) {
-    if (!words || lines === translations && words === '//') continue
+    if (!words || (lines === translations && words === '//')) continue
     const endTime = Math.max(startTime + 1, lines[index + 1]?.start ?? (duration * 1000 || startTime + 5000))
-    result.push({ startTime, endTime, words: [{ word: words, startTime, endTime }],
-      translatedLyric: '', romanLyric: '', isBG: false, isDuet: false })
+    result.push({
+      startTime,
+      endTime,
+      words: [{ word: words, startTime, endTime }],
+      translatedLyric: '',
+      romanLyric: '',
+      isBG: false,
+      isDuet: false,
+    })
   }
   if (lines === original) {
     align(result, translations, 'translatedLyric')

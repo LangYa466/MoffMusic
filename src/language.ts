@@ -10,12 +10,15 @@ const loaded = new Set<string>()
 let runtime: Promise<OpenCCModule> | undefined
 const language = localStorage.getItem('moff.language') === 'zh-CN' ? 'zh-CN' : 'zh-TW'
 export const useLanguage = create<{ locale: Language; convert: Convert; busy: boolean; failed: boolean }>(() => ({
-  locale: language, convert: s => s, busy: false, failed: false,
+  locale: language,
+  convert: (s) => s,
+  busy: false,
+  failed: false,
 }))
 
 async function loadConverter(locale: Language): Promise<Convert> {
   const file = `${configs[locale]}.json`
-  runtime ??= createOpenCC({ locateFile: () => binary }).catch(error => {
+  runtime ??= createOpenCC({ locateFile: () => binary }).catch((error) => {
     runtime = undefined
     throw error
   })
@@ -28,19 +31,21 @@ async function loadConverter(locale: Language): Promise<Convert> {
     return '/dict/' + value
   })
   engine.FS.mkdirTree('/dict')
-  await Promise.all(Array.from(files, async name => {
-    if (loaded.has(name)) return
-    const data = await fetch('/opencc/dict/' + name)
-    if (!data.ok) throw new Error('OpenCC dictionary unavailable')
-    engine.FS.writeFile('/dict/' + name, new Uint8Array(await data.arrayBuffer()))
-    loaded.add(name)
-  }))
+  await Promise.all(
+    Array.from(files, async (name) => {
+      if (loaded.has(name)) return
+      const data = await fetch('/opencc/dict/' + name)
+      if (!data.ok) throw new Error('OpenCC dictionary unavailable')
+      engine.FS.writeFile('/dict/' + name, new Uint8Array(await data.arrayBuffer()))
+      loaded.add(name)
+    }),
+  )
   engine.FS.writeFile('/' + file, JSON.stringify(config))
   const handle = engine.cwrap('opencc_create', 'number', ['string'])('/' + file)
   if (handle <= 0) throw new Error('OpenCC initialization failed')
   const convert = engine.cwrap('opencc_convert', 'string', ['number', 'string'])
   const cache = new Map<string, string>()
-  return value => {
+  return (value) => {
     if (!value || !/\p{Script=Han}/u.test(value)) return value
     const previous = cache.get(value)
     if (previous !== undefined) return previous
@@ -57,7 +62,7 @@ export async function changeLanguage(locale: Language) {
   if (useLanguage.getState().busy) return
   useLanguage.setState({ busy: true, failed: false })
   try {
-    const convert = converters.get(locale) ?? await loadConverter(locale)
+    const convert = converters.get(locale) ?? (await loadConverter(locale))
     converters.set(locale, convert)
     localStorage.setItem('moff.language', locale)
     document.documentElement.lang = locale
@@ -70,7 +75,7 @@ export async function changeLanguage(locale: Language) {
 }
 
 export function useText() {
-  return useLanguage(state => state.convert)
+  return useLanguage((state) => state.convert)
 }
 
 void changeLanguage(language)

@@ -7,9 +7,15 @@ import { createHash } from 'node:crypto'
 const micros = 1_000_000
 
 export function startMpris({ send, raise, quit, directory }) {
-  const player = new Player({ name: 'MoffMusic', identity: 'MoffMusic', desktopEntry: 'moffmusic',
-    supportedInterfaces: ['player'], supportedUriSchemes: [], supportedMimeTypes: [] })
-  player.on('error', error => console.warn('MPRIS:', error.message))
+  const player = new Player({
+    name: 'MoffMusic',
+    identity: 'MoffMusic',
+    desktopEntry: 'moffmusic',
+    supportedInterfaces: ['player'],
+    supportedUriSchemes: [],
+    supportedMimeTypes: [],
+  })
+  player.on('error', (error) => console.warn('MPRIS:', error.message))
   player.canSetFullscreen = false
   player.canRaise = true
   player.canQuit = true
@@ -17,8 +23,19 @@ export function startMpris({ send, raise, quit, directory }) {
   player.maximumRate = 2
   player.on('raise', raise)
   player.on('quit', quit)
-  for (const command of ['next', 'previous', 'play', 'pause', 'playpause', 'stop', 'shuffle', 'loopStatus', 'rate', 'volume']) {
-    player.on(command, value => send(command, value))
+  for (const command of [
+    'next',
+    'previous',
+    'play',
+    'pause',
+    'playpause',
+    'stop',
+    'shuffle',
+    'loopStatus',
+    'rate',
+    'volume',
+  ]) {
+    player.on(command, (value) => send(command, value))
   }
   let trackId
   let artPath
@@ -29,7 +46,7 @@ export function startMpris({ send, raise, quit, directory }) {
     const delta = player.playbackStatus === 'Playing' ? (performance.now() - clock) * 1000 * player.rate : 0
     return Math.round(Math.min(end, start + delta))
   }
-  player.on('seek', offset => send('seekby', offset / micros))
+  player.on('seek', (offset) => send('seekby', offset / micros))
   player.on('position', ({ trackId: id, position }) => {
     if (id === trackId && position >= 0 && position < end) send('seekto', position / micros)
   })
@@ -48,15 +65,21 @@ export function startMpris({ send, raise, quit, directory }) {
         writeFileSync(artPath, track.cover, { mode: 0o600 })
         art = pathToFileURL(artPath).href
       }
-      player.metadata = track ? {
-        'mpris:trackid': trackId, 'xesam:title': track.title, 'xesam:artist': track.artists,
-        'xesam:album': track.album, 'mpris:length': Math.round(duration * micros),
-        ...(art && { 'mpris:artUrl': art }),
-      } : {}
+      player.metadata = track
+        ? {
+            'mpris:trackid': trackId,
+            'xesam:title': track.title,
+            'xesam:artist': track.artists,
+            'xesam:album': track.album,
+            'mpris:length': Math.round(duration * micros),
+            ...(art && { 'mpris:artUrl': art }),
+          }
+        : {}
       player.canPlay = player.canPause = player.canGoNext = player.canGoPrevious = Boolean(track)
     }
     const length = Math.round(duration * micros)
-    if (trackId && end !== length && track === undefined) player.metadata = { ...player.metadata, 'mpris:length': length }
+    if (trackId && end !== length && track === undefined)
+      player.metadata = { ...player.metadata, 'mpris:length': length }
     end = length
     start = Math.round(position * micros)
     clock = performance.now()

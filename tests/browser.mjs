@@ -6,19 +6,22 @@ const base = process.env.MOFF_URL || 'http://127.0.0.1:5173'
 const browser = await chromium.launch({ headless: true, channel: 'chrome', args: ['--mute-audio'] })
 const page = await browser.newPage({ viewport: { width: 1280, height: 840 }, reducedMotion: 'reduce' })
 const errors = []
-page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
-page.on('response', res => {
+page.on('pageerror', (error) => {
+  errors.push(error.message)
+  console.error(error.message)
+})
+page.on('response', (res) => {
   if (res.url().includes('/api/')) console.log(res.status(), new URL(res.url()).pathname)
 })
 page.setDefaultTimeout(10000)
 mkdirSync('test-results', { recursive: true })
-const shot = name => page.screenshot({ path: `test-results/${name}.png` })
-const click = title => page.getByTitle(title, { exact: true }).click()
+const shot = (name) => page.screenshot({ path: `test-results/${name}.png` })
+const click = (title) => page.getByTitle(title, { exact: true }).click()
 async function queueAction(index, name) {
   await page.locator('main .row-menu').nth(index).click()
   await page.locator('.song-actions:popover-open').getByText(name, { exact: true }).click()
 }
-const nav = hash => page.goto(base + '/#' + hash)
+const nav = (hash) => page.goto(base + '/#' + hash)
 async function searchResults(tab, selector) {
   await page.locator('.filters .active').filter({ hasText: tab }).waitFor()
   const result = page.locator(selector).first()
@@ -30,23 +33,31 @@ async function searchResults(tab, selector) {
 function wave(seconds) {
   const size = seconds * 16000
   const data = Buffer.alloc(44 + size)
-  data.write('RIFF'); data.writeUInt32LE(size + 36, 4); data.write('WAVEfmt ', 8)
-  data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22)
-  data.writeUInt32LE(8000, 24); data.writeUInt32LE(16000, 28); data.writeUInt16LE(2, 32)
-  data.writeUInt16LE(16, 34); data.write('data', 36); data.writeUInt32LE(size, 40)
-  for (let i = 0; i < size; i += 2) data.writeInt16LE(Math.round(500 * Math.sin(i * .13)), 44 + i)
+  data.write('RIFF')
+  data.writeUInt32LE(size + 36, 4)
+  data.write('WAVEfmt ', 8)
+  data.writeUInt32LE(16, 16)
+  data.writeUInt16LE(1, 20)
+  data.writeUInt16LE(1, 22)
+  data.writeUInt32LE(8000, 24)
+  data.writeUInt32LE(16000, 28)
+  data.writeUInt16LE(2, 32)
+  data.writeUInt16LE(16, 34)
+  data.write('data', 36)
+  data.writeUInt32LE(size, 40)
+  for (let i = 0; i < size; i += 2) data.writeInt16LE(Math.round(500 * Math.sin(i * 0.13)), 44 + i)
   return data
 }
 async function testStationPlayback() {
   const tab = await browser.newPage()
   tab.setDefaultTimeout(5000)
-  const songs = (...ids) => ids.map(id => ({ id, mid: `m${id}`, name: `Song ${id}` }))
+  const songs = (...ids) => ids.map((id) => ({ id, mid: `m${id}`, name: `Song ${id}` }))
   const pages = []
   let guesses = 0
   const gate = Promise.withResolvers()
   const audio = '/station.wav'
-  await tab.route(base + audio, route => route.fulfill({ contentType: 'audio/wav', body: wave(3) }))
-  await tab.route('**/api/**', async route => {
+  await tab.route(base + audio, (route) => route.fulfill({ contentType: 'audio/wav', body: wave(3) }))
+  await tab.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     const path = url.pathname
     if (path.includes('/getMusicPlay/')) {
@@ -71,7 +82,12 @@ async function testStationPlayback() {
     return route.fulfill({ status: 401 })
   })
   try {
-    for (const [hash, first, last] of [['guess', 1, 6], ['radar', 11, 12], ['daily', 20, 20], ['playlist?id=123', 30, 31]]) {
+    for (const [hash, first, last] of [
+      ['guess', 1, 6],
+      ['radar', 11, 12],
+      ['daily', 20, 20],
+      ['playlist?id=123', 30, 31],
+    ]) {
       await tab.goto(`${base}/#${hash}`)
       await tab.locator(`main .thumb[title="播放 Song ${first}"]`).waitFor()
       await tab.getByText('全部播放', { exact: true }).click()
@@ -112,8 +128,13 @@ try {
   assert.equal(await page.locator('aside').isVisible(), false)
   await click('導覽')
   await page.locator('aside').waitFor()
-  const initial = await page.evaluate(() => performance.getEntriesByType('resource').filter(e => e.name.endsWith('.js')).map(e => new URL(e.name).pathname))
-  assert.ok(initial.every(url => !/LocalMusic|SyncedLines/.test(url)))
+  const initial = await page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .filter((e) => e.name.endsWith('.js'))
+      .map((e) => new URL(e.name).pathname),
+  )
+  assert.ok(initial.every((url) => !/LocalMusic|SyncedLines/.test(url)))
   await page.keyboard.press('Control+k')
   assert.equal(await page.locator('input:focus').getAttribute('aria-label'), '搜尋')
   await nav('local')
@@ -138,12 +159,18 @@ try {
   await page.emulateMedia({ colorScheme: 'light' })
   assert.equal(await background(), light)
   await page.emulateMedia({ colorScheme: 'dark' })
-  await page.route('https://**/*', route => route.abort())
-  await page.route('**/api/**', route => route.abort())
+  await page.route('https://**/*', (route) => route.abort())
+  await page.route('**/api/**', (route) => route.abort())
   await page.locator('input[type=file]').setInputFiles([
     { name: 'broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('invalid') },
-    ...['Night Sea', 'Waves'].map(name => ({ name: name + '.wav', mimeType: 'audio/wav', buffer: wave(30) })),
-    { name: 'Night Sea.lrc', mimeType: 'text/plain', buffer: Buffer.from('[00:00]夜裡的海\n[00:04]海風吹過\n[00:10]Across the water\n[00:15]聽見潮聲\n[00:22]天色漸亮') },
+    ...['Night Sea', 'Waves'].map((name) => ({ name: name + '.wav', mimeType: 'audio/wav', buffer: wave(30) })),
+    {
+      name: 'Night Sea.lrc',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(
+        '[00:00]夜裡的海\n[00:04]海風吹過\n[00:10]Across the water\n[00:15]聽見潮聲\n[00:22]天色漸亮',
+      ),
+    },
   ])
   await page.getByTitle('暫停').waitFor()
   const firstMenu = page.locator('main .row-menu').first()
@@ -153,15 +180,15 @@ try {
   await page.keyboard.press('ArrowDown')
   assert.equal(await page.locator('[role=menuitem]:focus').textContent(), '加入播放列表')
   await page.keyboard.press('Escape')
-  assert.ok(await firstMenu.evaluate(el => el === document.activeElement))
+  assert.ok(await firstMenu.evaluate((el) => el === document.activeElement))
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await firstMenu.click()
   const popover = page.locator('.song-actions:popover-open')
-  assert.match(await popover.evaluate(el => getComputedStyle(el).transitionDuration), /0.12s/)
+  assert.match(await popover.evaluate((el) => getComputedStyle(el).transitionDuration), /0.12s/)
   await page.keyboard.press('Escape')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await firstMenu.click()
-  assert.equal(await popover.evaluate(el => el.getAnimations().length), 0)
+  assert.equal(await popover.evaluate((el) => el.getAnimations().length), 0)
   await page.keyboard.press('Escape')
   await page.getByText(/無法讀取：/).waitFor()
   assert.equal(await page.evaluate(() => navigator.mediaSession.metadata.title), 'Night Sea')
@@ -172,7 +199,12 @@ try {
   await queueAction(0, '加入播放列表')
   await click('播放列表')
   await shot('dark-queue')
-  assert.deepEqual(await page.locator('.rail .track-name > a').allTextContents(), ['Night Sea', 'Waves', 'Waves', 'Night Sea'])
+  assert.deepEqual(await page.locator('.rail .track-name > a').allTextContents(), [
+    'Night Sea',
+    'Waves',
+    'Waves',
+    'Night Sea',
+  ])
   await page.locator('.rail .current').getByTitle('下移').click()
   assert.equal(await page.locator('.rail .track').nth(1).getAttribute('aria-current'), 'true')
   await page.locator('.rail .current').getByTitle('上移').click()
@@ -190,7 +222,7 @@ try {
   await page.waitForFunction(() => document.querySelector('footer .progress input').valueAsNumber < 2)
   assert.equal(await page.locator('footer .now-title').textContent(), 'Night Sea')
   await click('隨機播放')
-  assert.equal(await page.getByTitle('隨機播放', { exact:true }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByTitle('隨機播放', { exact: true }).getAttribute('aria-pressed'), 'true')
   await page.getByTitle('單曲迴圈').waitFor()
   await click('單曲迴圈')
   await click('隨機播放')
@@ -199,7 +231,13 @@ try {
   await page.locator('.rail').getByText('Across the water', { exact: false }).first().waitFor()
   await page.emulateMedia({ colorScheme: 'light' })
   const railPlayer = page.locator('.rail .amll-lyric-player')
-  assert.ok(await railPlayer.evaluate(el => getComputedStyle(el).color === getComputedStyle(document.documentElement).color && parseFloat(getComputedStyle(el).fontSize) < 30))
+  assert.ok(
+    await railPlayer.evaluate(
+      (el) =>
+        getComputedStyle(el).color === getComputedStyle(document.documentElement).color &&
+        parseFloat(getComputedStyle(el).fontSize) < 30,
+    ),
+  )
   await shot('light-rail')
   await page.emulateMedia({ colorScheme: 'dark' })
   await shot('lyric-rail')
@@ -212,7 +250,7 @@ try {
   await shot('mobile-lyrics')
   await page.setViewportSize({ width: 844, height: 390 })
   await shot('landscape-lyrics')
-  assert.ok(await page.locator('dialog .controls').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+  assert.ok(await page.locator('dialog .controls').evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight))
   await page.setViewportSize({ width: 390, height: 844 })
   await click('收起歌詞')
   await click('播放中')
@@ -243,9 +281,15 @@ try {
   await page.setViewportSize({ width: 1280, height: 840 })
   await nav('home')
   await page.locator('.tile,.feedback button').first().waitFor({ timeout: 30000 })
-  if (await page.locator('.tile').count()) await page.locator('.tile img').evaluateAll(imgs => Promise.all(imgs.slice(0,10).map(img => img.decode())))
+  if (await page.locator('.tile').count())
+    await page.locator('.tile img').evaluateAll((imgs) => Promise.all(imgs.slice(0, 10).map((img) => img.decode())))
   await page.locator('.error').waitFor({ state: 'hidden' })
-  assert.ok(await page.locator('.station strong').first().evaluate(el => el.offsetWidth < el.parentElement.offsetWidth * .45))
+  assert.ok(
+    await page
+      .locator('.station strong')
+      .first()
+      .evaluate((el) => el.offsetWidth < el.parentElement.offsetWidth * 0.45),
+  )
   await shot('home')
   await page.emulateMedia({ colorScheme: 'light' })
   await shot('light-home')
@@ -254,9 +298,9 @@ try {
   await shot('mobile-home')
   await page.locator('.mobile-tabs a[href="#collection"]').click()
   await page.locator('.library-index a[href="#local"]').click()
-  await page.getByRole('heading', { name:'本機音樂' }).waitFor()
+  await page.getByRole('heading', { name: '本機音樂' }).waitFor()
   await page.locator('.mobile-tabs a[href="#search"]').click()
-  await page.getByRole('heading', { name:'搜尋', exact:true }).waitFor()
+  await page.getByRole('heading', { name: '搜尋', exact: true }).waitFor()
   await page.locator('.mobile-tabs a[href="#home"]').click()
   await page.locator('.tile,.feedback button').first().waitFor()
   await page.setViewportSize({ width: 1280, height: 840 })
@@ -266,15 +310,15 @@ try {
     await page.locator('.tile').first().click()
     await page.locator('.track').first().waitFor()
     await page.locator('.track').nth(12).scrollIntoViewIfNeeded()
-    const before = await page.locator('main').evaluate(el => el.scrollTop)
+    const before = await page.locator('main').evaluate((el) => el.scrollTop)
     await page.locator('.track').nth(12).locator('.track-name > a').click()
-    await page.getByRole('heading', { name:'歌曲介紹' }).waitFor()
+    await page.getByRole('heading', { name: '歌曲介紹' }).waitFor()
     await click('返回')
     await page.locator('.track').nth(12).waitFor()
-    assert.ok(before > 0 && Math.abs(await page.locator('main').evaluate(el => el.scrollTop) - before) < 2)
+    assert.ok(before > 0 && Math.abs((await page.locator('main').evaluate((el) => el.scrollTop)) - before) < 2)
     await shot('playlist')
     await page.locator('.track-name a').first().click()
-    await page.getByRole('heading', { name:'歌曲介紹' }).waitFor()
+    await page.getByRole('heading', { name: '歌曲介紹' }).waitFor()
     await page.locator('dl dt').first().waitFor()
     await page.getByRole('searchbox', { name: '搜尋', exact: true }).fill('周杰倫')
     await page.getByRole('searchbox', { name: '搜尋', exact: true }).press('Enter')
@@ -282,20 +326,20 @@ try {
     await page.locator('main .track').first().getByTitle('喜歡', { exact: true }).click()
     await page.getByRole('dialog', { name: '登入 QQ 音樂' }).waitFor()
     await click('關閉登入')
-    const filter = page.getByRole('searchbox', { name:'篩選曲目' })
+    const filter = page.getByRole('searchbox', { name: '篩選曲目' })
     await filter.fill('no such track 19119928')
     await page.getByText('找不到符合的曲目').waitFor()
     await filter.fill('')
     await page.locator('.track').first().waitFor()
     await shot('search')
     await page.locator('.track-name a').first().click()
-    await page.getByRole('heading', { name:'歌曲介紹' }).waitFor()
+    await page.getByRole('heading', { name: '歌曲介紹' }).waitFor()
     await page.locator('header .artists a').first().click()
     await page.locator('header.round').waitFor()
     assert.equal(await page.locator('header.round h1').innerText(), '周杰倫')
     await page.locator('.track').first().waitFor()
-    await page.locator('header.round img').evaluate(img => img.decode())
-    assert.ok(await page.locator('.track').count() > 1)
+    await page.locator('header.round img').evaluate((img) => img.decode())
+    assert.ok((await page.locator('.track').count()) > 1)
     await shot('artist')
     await page.locator('main .filters').getByText('專輯').click()
     await page.locator('main .tile[href^="#album?"]').first().waitFor()
@@ -313,10 +357,13 @@ try {
     await page.locator('.track').first().waitFor()
     await page.locator('.thumb').first().click()
     await page.locator('dialog img').waitFor({ timeout: 30000 })
-    assert.equal(await page.locator('dialog').evaluate(el => getComputedStyle(el).backgroundColor), dark)
-    await page.waitForResponse(r => r.url().includes('/api/login/qr/check') && r.status() === 200)
+    assert.equal(await page.locator('dialog').evaluate((el) => getComputedStyle(el).backgroundColor), dark)
+    await page.waitForResponse((r) => r.url().includes('/api/login/qr/check') && r.status() === 200)
     await click('關閉登入')
-    for (const [type, expected] of [['singer', 'header.round'], ['playlist', 'header.detail']]) {
+    for (const [type, expected] of [
+      ['singer', 'header.round'],
+      ['playlist', 'header.detail'],
+    ]) {
       await nav(`search?keyword=周杰倫&type=${type}`)
       await searchResults(type === 'singer' ? '歌手' : '歌單', '.tile')
       await page.locator('.tile').first().click()
@@ -325,7 +372,9 @@ try {
     }
     for (const kind of ['daily', 'guess', 'radar', 'library', 'likes']) {
       await nav(kind)
-      const name = { daily:'每日推薦', guess:'猜你喜歡', radar:'專屬雷達', likes:'我喜歡', library:'我的歌單' }[kind]
+      const name = { daily: '每日推薦', guess: '猜你喜歡', radar: '專屬雷達', likes: '我喜歡', library: '我的歌單' }[
+        kind
+      ]
       await page.getByRole('heading', { name, exact: true }).waitFor()
       if (kind === 'radar') await page.locator('.track').first().waitFor()
       else await page.locator('main').getByRole('button', { name: '登入 QQ 音樂', exact: true }).waitFor()
