@@ -98,7 +98,60 @@ const reads = new Set([
   '/login/qr/cancel',
   '/logout',
 ])
-const detail = /^\/(getSongInfo|getMusicPlay|getSongListDetail)\/[A-Za-z0-9]+$/
+const detail = /^\/(getSongInfo|getMusicPlay|getSongListDetail)\/[A-Za-z0-9]*\/?[A-Za-z0-9]*$/
+
+// 一起聽（listen together）room calls, relayed to musicu.fcg with the logged-in credential.
+// Method names and request/response shapes come from QQMusic PC 22.92 (see QQMusicAPI/REVERSE_NOTES.md).
+const ltModules = {
+  entry: ['music.lightUGCRoom.LightUGCRoomSvr', 'LightUGCRoomEntry'],
+  quit: ['music.lightUGCRoom.LightUGCRoomSvr', 'LightUGCRoomQuit'],
+  heartbeat: ['music.lightUGCRoom.LightUGCRoomSvr', 'LightUGCRoomHeartBeat'],
+  songOper: ['music.lightUGCRoom.LightUGCRoomSongSvr', 'LightUGCRoomSongOper'],
+  acceptSongOper: ['music.lightUGCRoom.LightUGCRoomSongSvr', 'LTAcceptRoomSongOper'],
+}
+const ltProtocol = (() => {
+  const require = createRequire(import.meta.url)
+  const base = require.resolve('@yakult-green-tea/qq-music-api/serverless').replace(/index\.js$/, '')
+  return {
+    musicu: require(`${base}../services/auth/musicuProtocol.js`),
+    authHttp: require(`${base}../transport/fetchAuthHttpClient.js`),
+    createResolver: require(`${base}sealedResolver.js`).createSealedSessionResolver,
+  }
+})()
+
+async function listenTogether(req, res) {
+  const action = ltModules[req.params.action]
+  if (!action) return res.sendStatus(404)
+  const cookie = req.headers.cookie || ''
+  const token = /(?:^|;\s*)qqmusic_session=([^;]+)/.exec(cookie)?.[1] || ''
+  if (!token) return res.status(401).json({ code: 401, message: '請先登入 QQ 音樂' })
+  const secrets = { current: env.QQ_SESSION_SECRET, previous: process.env.QQ_SESSION_SECRET_PREVIOUS }
+  let credential = null
+  try {
+    const session = await ltProtocol.createResolver({ secrets }).resolve(decodeURIComponent(token))
+    credential = session?.credential ?? null
+  } catch {
+    credential = null
+  }
+  if (!credential) return res.status(401).json({ code: 401, message: '登入狀態已失效，請重新登入' })
+  const param = { ...req.body, showID: String(req.body?.showID ?? '') }
+  if (!param.showID) return res.status(400).json({ code: 400, message: '缺少房間 ID（showID）' })
+  const [module, method] = action
+  try {
+    const data = await ltProtocol.musicu.callWebPlayerMusicu(
+      ltProtocol.authHttp.createFetchAuthHttpClient(),
+      `listen-together.${req.params.action}`,
+      module,
+      method,
+      param,
+      credential,
+    )
+    res.json({ code: 0, data })
+  } catch (error) {
+    const status = error?.httpStatus >= 400 && error.httpStatus < 500 ? error.httpStatus : 502
+    res.status(status).json({ code: error?.upstreamCode ?? 502, message: error?.message ?? '一起聽要求失敗' })
+  }
+}
 const app = express()
 const audioSources = new Map()
 let env
@@ -220,6 +273,7 @@ app.use('/api', express.json({ limit: '4kb' }), (req, res, next) => {
   next()
 })
 app.get('/api/catalog/:kind/:id', catalogPage)
+app.post('/api/listen/:action', listenTogether)
 app.use('/api', async (req, res) => {
   const write = req.method === 'POST' && ['/user/song/like', '/login/refresh'].includes(req.path)
   if (!write && !(req.method === 'GET' && (reads.has(req.path) || detail.test(req.path)))) return res.sendStatus(404)

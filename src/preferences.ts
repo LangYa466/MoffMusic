@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { presets, type Sound } from './sound'
+import { presets, type Sound } from './sound.ts'
 
 export const defaults = {
   sound: { preset: 'flat', custom: presets.flat.gains, balance: 0, preamp: 0 } as Sound,

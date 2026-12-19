@@ -93,6 +93,13 @@ const shapes = {
   ),
   more: <path d="M4.8 12H5m6.9 0h.2m6.9 0h.2" strokeWidth="4.2" />,
   playing: <path strokeWidth="3" d="M4 10v5m5-11v16m6-13v11m5-9v6" />,
+  room: (
+    <>
+      <path d="M4 13.5V12a8 8 0 0 1 16 0v1.5" />
+      <rect x="2.6" y="13.2" width="4.6" height="7.2" rx="2.1" />
+      <rect x="16.8" y="13.2" width="4.6" height="7.2" rx="2.1" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>
 
 export type SymbolName = keyof typeof shapes

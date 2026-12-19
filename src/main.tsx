@@ -8,7 +8,7 @@ import { ArtistPage, Library, Radio, RecordPage, SearchBar, SearchPage, SongPage
 import { LocalMusic } from './features'
 import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
 import { Cover, FavoritesProvider, Feedback, LoginButton, playlistLink, useAccount } from './shared'
-import { LyricsPage, Modal, QueuePanel, SidePlayer, Transport } from './transport'
+import { LyricsPage, Modal, QueuePanel, RoomPanel, SidePlayer, Transport } from './transport'
 import { Settings, UpdateNotice, useSettings } from './settings'
 import { useLanguage, useText, changeLanguage } from './language'
 import { usePreferences } from './preferences'
@@ -409,6 +409,7 @@ function App() {
       {track && <LyricsPage track={track} />}
       {panel === 'queue' && <QueuePanel />}
       {panel === 'login' && <Login />}
+      {panel === 'room' && <RoomPanel />}
       {tab && <Settings tab={tab} />}
       {guide && <Welcome />}
       <UpdateNotice blocked={guide || !!tab || !!panel} />

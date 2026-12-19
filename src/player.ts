@@ -1,9 +1,9 @@
 import { create } from 'zustand'
 import { LoginRequired, station, stream, type Group, type Song } from './catalog.ts'
 import { modes, moveAt, removeAt, step, type Queue } from './queue.ts'
-import { equalizer, type Sound } from './sound'
-import { configure, usePreferences } from './preferences'
-import { useLanguage } from './language'
+import { equalizer, type Sound } from './sound.ts'
+import { configure, usePreferences } from './preferences.ts'
+import { useLanguage } from './language.ts'
 
 const audio = new Audio()
 const storedVolume = Number(localStorage.getItem('moff.volume') ?? 0.75)
@@ -18,7 +18,7 @@ export const usePlayer = create<
     position: number
     duration: number
     volume: number
-    panel: 'lyrics' | 'now' | 'queue' | 'login' | ''
+    panel: 'lyrics' | 'now' | 'queue' | 'login' | 'room' | ''
     files: Song[]
     sleepAt: number
     rail: 'lyrics' | 'queue' | ''
