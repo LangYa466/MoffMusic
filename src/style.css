@@ -973,6 +973,17 @@ dialog.room h2 {
   margin: 0 0 18px;
   font-size: 17px;
 }
+.room-queue {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 14px;
+  max-height: 9em;
+  overflow: auto;
+}
+.room-queue li {
+  overflow-wrap: anywhere;
+}
 .room-entry {
   display: flex;
   width: 100%;

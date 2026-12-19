@@ -16,7 +16,7 @@ const playingSongInfo = (over = {}) => ({
   },
   playStatus: 1,
   songOffset: 42.5,
-  songStartTime: 1,
+  songStartTime: Date.now() / 1000 - 42.5,
   songPlayVersion: 3,
   ...(over.songPlayingInfo ? {} : {}),
 })
@@ -160,6 +160,93 @@ test('joinRoom parses invite links, id/encuin pairs and bare ids', async (t) => 
   assert.deepEqual(entries.at(-1), { showID: 'room-4' })
   await joinRoom('https://example.com/no-room-param')
   assert.equal(useRoom.getState().error.includes('無法從連結辨識房間 ID'), true)
+  leaveRoom()
+  useRoom.setState({ room: null, joined: false, error: '' })
+})
+
+test('room state tolerates second and millisecond anchors and heartbeat intervals', async (t) => {
+  globalThis.location = { origin: 'http://127.0.0.1:5999' }
+  t.after(() => {
+    delete globalThis.location
+  })
+  const local = globalThis.fetch
+  const now = Date.now()
+  globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname
+    if (path === '/api/listen/entry') {
+      return Response.json({
+        code: 0,
+        data: {
+          songPlayingInfo: {
+            playingSongInfo: { songID: 4830342, songType: 0, songDuration: 205, title: '十年' },
+            playStatus: 1,
+            songOffset: 42500,
+            songStartTime: now,
+          },
+          songList: [],
+          heartBeatInterval: 5,
+        },
+      })
+    }
+    return Response.json({ code: 0, data: {} })
+  }
+  t.after(() => {
+    globalThis.fetch = local
+  })
+  const { useRoom, joinRoom, leaveRoom } = await import('../src/listen.ts')
+  await joinRoom('room-units')
+  const state = useRoom.getState()
+  assert.ok(Math.abs(state.offset - 42.5) < 0.01, 'millisecond songOffset converts to seconds')
+  assert.ok(Math.abs(state.anchorAt - now) < 2000, 'millisecond epoch songStartTime keeps its instant')
+  assert.equal(state.interval, 5000, 'heartBeatInterval in seconds converts to milliseconds')
+  leaveRoom()
+  useRoom.setState({ room: null, joined: false, error: '' })
+})
+
+test('local playback actions report SongOper commands to the room', async (t) => {
+  globalThis.location = { origin: 'http://127.0.0.1:5999' }
+  t.after(() => {
+    delete globalThis.location
+  })
+  const local = globalThis.fetch
+  const oper = []
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(url).pathname
+    if (path === '/api/listen/entry') return Response.json({ code: 0, data: { songPlayingInfo: playingSongInfo() } })
+    if (path === '/api/listen/songOper') {
+      const body = JSON.parse(init.body)
+      oper.push(body)
+      const playStatus = body.cmd === 3 ? 0 : body.cmd === 2 ? 1 : playingSongInfo().playStatus
+      return Response.json({ code: 0, data: { songPlayingInfo: { ...playingSongInfo(), playStatus } } })
+    }
+    return Response.json({ code: 0, data: {} })
+  }
+  t.after(() => {
+    globalThis.fetch = local
+  })
+  const { useRoom, joinRoom, leaveRoom, reportAction } = await import('../src/listen.ts')
+  await joinRoom('room-ops')
+  reportAction({ type: 'pause' })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(oper.at(-1).cmd, 3)
+  assert.equal(oper.at(-1).showID, 'room-ops')
+  assert.equal(useRoom.getState().playingFlag, false)
+  reportAction({ type: 'play' })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(oper.at(-1).cmd, 2)
+  assert.equal(useRoom.getState().playingFlag, true)
+  reportAction({ type: 'seek', position: 12.34 })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(oper.at(-1).cmd, 7)
+  assert.equal(oper.at(-1).seekTime, 12340)
+  reportAction({ type: 'song', song: song({ id: 777, mid: 'abc', title: '另一首' }) })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(oper.at(-1).cmd, 4)
+  assert.deepEqual(oper.at(-1).songPlaying, { songID: 777, songType: 0 })
+  reportAction({ type: 'mode', mode: '列表循環' })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(oper.at(-1).cmd, 6)
+  assert.equal(oper.at(-1).playMode, 1)
   leaveRoom()
   useRoom.setState({ room: null, joined: false, error: '' })
 })

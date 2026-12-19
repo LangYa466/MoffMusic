@@ -42,6 +42,30 @@ export const usePlayer = create<
   sleepAt: 0,
 }))
 const { getState: state, setState: update } = usePlayer
+export type RoomAction =
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'seek'; position: number }
+  | { type: 'song'; song: Song }
+  | { type: 'mode'; mode: string }
+let roomListener: ((action: RoomAction) => void) | undefined
+let applyingRoom = 0
+/** Registers the listen-together outlet for local playback actions. */
+export function watchRoom(listener: ((action: RoomAction) => void) | undefined) {
+  roomListener = listener
+}
+/** Runs a room-driven change without reporting it back to the room. */
+export function withoutReporting<T>(work: () => T): T {
+  applyingRoom++
+  try {
+    return work()
+  } finally {
+    applyingRoom--
+  }
+}
+function report(action: RoomAction) {
+  if (!applyingRoom) roomListener?.(action)
+}
 let pending: AbortController | undefined
 let loginResume = false
 let context: AudioContext | undefined
@@ -174,6 +198,8 @@ async function appendPage(current: Feed) {
 }
 
 export function play(tracks: Song[], index = 0, history: number[] = [], autoplay = true, source?: StationSource) {
+  const track = tracks.at(index)
+  if (track) report({ type: 'song', song: track })
   if (source || tracks !== state().tracks) {
     feed?.controller.abort()
     feed = source ? { ...source, controller: new AbortController() } : undefined
@@ -240,11 +266,15 @@ export function toggle() {
   enableAudio()
   if (error || !audio.getAttribute('src')) return void play(tracks, index, history)
   const request = pending
-  if (audio.paused)
+  if (audio.paused) {
+    report({ type: 'play' })
     void audio.play().catch((error) => {
       if (request === pending && error.name !== 'AbortError') update({ error: '無法繼續播放，請重試。' })
     })
-  else audio.pause()
+  } else {
+    audio.pause()
+    report({ type: 'pause' })
+  }
 }
 export function skip(direction: 1 | -1, ended = false) {
   const token = ++waiting
@@ -269,6 +299,7 @@ export function seek(seconds: number) {
   if (!audio.readyState) return
   audio.currentTime = Math.min(state().duration, Math.max(0, seconds))
   update({ position: audio.currentTime })
+  report({ type: 'seek', position: audio.currentTime })
 }
 export function volume(value: number) {
   audio.volume = value
@@ -279,6 +310,7 @@ export function cycle() {
   const mode = modes[(modes.indexOf(state().mode) + 1) % modes.length]
   update({ mode, notice: mode })
   localStorage.setItem('moff.mode', mode)
+  report({ type: 'mode', mode })
 }
 export function setShuffle(shuffle: boolean) {
   update({ shuffle, history: [] })
@@ -349,6 +381,7 @@ function command(name: string, value?: unknown) {
         update({ loading: false })
       }
       audio.pause()
+      report({ type: 'pause' })
       break
     case 'playpause':
       toggle()
@@ -394,6 +427,7 @@ function command(name: string, value?: unknown) {
         const mode = loops[value as keyof typeof loops]
         update({ mode })
         localStorage.setItem('moff.mode', mode)
+        report({ type: 'mode', mode })
       }
   }
 }

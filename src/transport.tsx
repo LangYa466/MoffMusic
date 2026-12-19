@@ -241,6 +241,7 @@ export function RoomPanel() {
   const error = useRoom((s) => s.error)
   const playing = useRoom((s) => s.playing)
   const playingFlag = useRoom((s) => s.playingFlag)
+  const queue = useRoom((s) => s.queue)
   const [entry, setEntry] = useState('')
   const close = () => usePlayer.setState({ panel: '' })
   function submit(event: FormEvent) {
@@ -268,6 +269,13 @@ export function RoomPanel() {
                 {tr(playing.name)}
                 {playing.artists.length ? ` — ${playing.artists.map((a) => a.name).join('、')}` : ''}
               </p>
+            )}
+            {queue.length > 1 && (
+              <ol className="room-queue">
+                {queue.map((item) => (
+                  <li key={`${item.id}-${item.mid}`}>{tr(item.name)}</li>
+                ))}
+              </ol>
             )}
             {error && (
               <p className="room-status" role="alert">

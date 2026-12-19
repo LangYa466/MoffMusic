@@ -14,7 +14,11 @@ export type RoomState = {
   offset: number
   anchorAt: number
   playingFlag: boolean
+  queue: Song[]
+  interval: number
 }
+
+const DEFAULT_INTERVAL = 3000
 
 export const useRoom = create<RoomState>(() => ({
   room: null,
@@ -26,6 +30,8 @@ export const useRoom = create<RoomState>(() => ({
   offset: 0,
   anchorAt: 0,
   playingFlag: false,
+  queue: [],
+  interval: DEFAULT_INTERVAL,
 }))
 const { getState: roomState, setState: setRoom } = useRoom
 
@@ -39,6 +45,8 @@ type PlayingInfo = {
 type RoomData = {
   songPlayingInfo?: PlayingInfo
   songList?: unknown[]
+  mediaVersion?: number
+  heartBeatInterval?: number
   toast?: string | null
   msg?: string
 }
@@ -49,9 +57,30 @@ async function call(action: string, param: Record<string, unknown> = {}): Promis
   return result.data ?? {}
 }
 
+// Upstream sends seconds for positions; tolerate milliseconds if a field ever carries them
+// (a song position in seconds never approaches 20000).
+function secondsOf(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
+  return value > 20000 ? value / 1000 : value
+}
+
+// songStartTime is an epoch timestamp; accept seconds (~1.7e9) or milliseconds (~1.7e12).
+function epochMs(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
+  return value > 1e11 ? value : value * 1000
+}
+
+// heartBeatInterval may arrive as seconds or milliseconds; keep it in a sane 2–15s range.
+function intervalOf(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return DEFAULT_INTERVAL
+  const ms = value < 1000 ? value * 1000 : value
+  return Math.min(15000, Math.max(2000, ms))
+}
+
 function applyRoom(data: RoomData) {
   const info = data.songPlayingInfo
   const playing = info?.playingSongInfo
+  const offset = secondsOf(info?.songOffset)
   setRoom({
     // playingSongInfo carries only the numeric songID — no mid. The mid is resolved
     // asynchronously in loadPlaying() before playback.
@@ -61,10 +90,12 @@ function applyRoom(data: RoomData) {
           mid: playing.mid ?? '',
         }
       : null,
-    offset: info?.songOffset ?? 0,
-    // songStartTime is when the host started this song; fall back to arrival time.
-    anchorAt: info?.songStartTime ? info.songStartTime * 1000 : Date.now(),
+    offset,
+    // songStartTime is when the server recorded this position; fall back to arrival time.
+    anchorAt: epochMs(info?.songStartTime) || Date.now() - offset * 1000,
     playingFlag: (info?.playStatus ?? 0) === 1,
+    queue: roomQueue(data),
+    interval: intervalOf(data.heartBeatInterval),
     joined: true,
     error: '',
   })
@@ -119,18 +150,20 @@ export async function joinRoom(input: string) {
 export async function leaveRoom() {
   const room = roomState().room
   stopSync()
-  setRoom({ room: null, joined: false, syncing: false, playing: null, offset: 0, playingFlag: false })
+  setRoom({ room: null, joined: false, syncing: false, playing: null, offset: 0, playingFlag: false, queue: [] })
   if (room) void call('quit', { showID: room }).catch(() => {})
 }
 
 let timer: number | undefined
+let polling = false
 export function startSync() {
   stopSync()
-  timer = window.setInterval(() => void heartbeat(), 5000)
+  polling = true
   void heartbeat()
 }
 export function stopSync() {
-  clearInterval(timer)
+  polling = false
+  clearTimeout(timer)
   timer = undefined
 }
 
@@ -142,14 +175,19 @@ async function heartbeat() {
   }
   try {
     const data = await call('heartbeat', { showID: room })
+    if (!polling) return
     applyRoom(data)
   } catch (error) {
+    if (!polling) return
     if (error instanceof Error && error.message.includes('401')) {
       setRoom({ error: '登入狀態已失效，請重新登入', syncing: false })
-      return stopSync()
+      stopSync()
+      return
     }
     setRoom({ error: error instanceof Error ? error.message : '同步失敗' })
   }
+  if (!polling) return
+  timer = setTimeout(() => void heartbeat(), roomState().interval)
 }
 
 /** Songs the room queued besides the currently playing one. */
@@ -163,6 +201,79 @@ export function expectedPosition(): number {
   const { offset, anchorAt, playingFlag } = roomState()
   return playingFlag ? offset + (Date.now() - anchorAt) / 1000 : offset
 }
+
+// ---- outgoing controls ---------------------------------------------------------
+// SongOper command ids decoded from QQMusic.dll (CListenTogetherDataLogic wrappers):
+// 2 = play, 3 = pause, 4 = play song, 6 = play mode, 7 = seek (seekTime in ms).
+
+export type RoomReport =
+  | { type: 'play' | 'pause' }
+  | { type: 'seek'; position: number }
+  | { type: 'song'; song: Song }
+  | { type: 'mode'; mode: string }
+
+const MODE_NUMBER: Record<string, number> = { 順序播放: 0, 列表循環: 1, 單曲循環: 2 }
+
+type PlayerModule = {
+  usePlayer: { getState(): { tracks: Song[]; position: number } }
+  watchRoom(listener: (action: RoomReport) => void): void
+}
+
+let playerModule: PlayerModule | undefined
+// Keeps room-driven state changes from being reported back to the room.
+let reporting = false
+function optimistic(patch: Partial<RoomState>) {
+  reporting = true
+  try {
+    setRoom(patch)
+  } finally {
+    reporting = false
+  }
+}
+
+function sendOper(param: Record<string, unknown>) {
+  void call('songOper', param)
+    .then((data) => {
+      if (roomState().room && typeof data === 'object') applyRoom(data)
+    })
+    .catch((error) => setRoom({ error: error instanceof Error ? error.message : '無法同步到房間' }))
+}
+
+function localPosition(): number {
+  const player = playerModule?.usePlayer.getState()
+  return player && player.tracks.length ? player.position : roomState().offset
+}
+
+/** Reports a local playback action to the room and updates the optimistic room state. */
+export function reportAction(action: RoomReport) {
+  const room = roomState().room
+  const state = roomState()
+  if (!room || !state.joined) return
+  if (action.type === 'play') {
+    optimistic({ playingFlag: true, anchorAt: Date.now(), offset: localPosition() })
+    sendOper({ showID: room, cmd: 2 })
+  } else if (action.type === 'pause') {
+    optimistic({ playingFlag: false, offset: localPosition() })
+    sendOper({ showID: room, cmd: 3 })
+  } else if (action.type === 'seek') {
+    optimistic({ offset: action.position, anchorAt: Date.now() })
+    sendOper({ showID: room, cmd: 7, seekTime: Math.round(action.position * 1000) })
+  } else if (action.type === 'song') {
+    optimistic({ playing: action.song, playingFlag: true, offset: 0, anchorAt: Date.now(), queue: [action.song] })
+    sendOper({ showID: room, cmd: 4, songPlaying: { songID: action.song.id, songType: 0 } })
+  } else if (action.type === 'mode') {
+    sendOper({ showID: room, cmd: 6, playMode: MODE_NUMBER[action.mode] ?? 0 })
+  }
+}
+
+void import('./player.ts')
+  .then((mod) => {
+    playerModule = mod
+    mod.watchRoom((action) => reportAction(action))
+  })
+  .catch(() => {
+    // Outside the browser bundle (node tests) the player module cannot load.
+  })
 
 // ---- playback sync -------------------------------------------------------------
 
@@ -190,7 +301,11 @@ function loadPlaying(): void {
           return resolved
         })
   )
-    .then((track) => import('./player.ts').then(({ play }) => play([track], 0, [], roomState().playingFlag)))
+    .then((track) =>
+      import('./player.ts').then(({ play, withoutReporting }) =>
+        withoutReporting(() => play([track], 0, [], roomState().playingFlag)),
+      ),
+    )
     .catch((error) => {
       if (error instanceof Error && error.message.includes('Cannot find module')) return
       setRoom({ error: error instanceof Error ? error.message : '無法播放房內歌曲', playingFlag: false })
@@ -204,7 +319,7 @@ function loadPlaying(): void {
 function reconcile(): void {
   // Player import fails outside the browser bundle (node tests); nothing to reconcile there.
   void import('./player.ts')
-    .then(({ usePlayer, seek, toggle }) => {
+    .then(({ usePlayer, seek, toggle, withoutReporting }) => {
       const player = usePlayer.getState()
       const { playing, playingFlag } = roomState()
       if (!playing) return
@@ -226,12 +341,12 @@ function reconcile(): void {
           // Correct at most once per five seconds so flaky anchors cannot cause seek storms.
           if (Date.now() - driftAt < 5000) return
           driftAt = Date.now()
-          seek(target)
+          withoutReporting(() => seek(target))
         }
         return
       }
-      if (playingFlag && !player.error) toggle()
-      else if (!playingFlag && player.playing) toggle()
+      if (playingFlag && !player.error) withoutReporting(() => toggle())
+      else if (!playingFlag && player.playing) withoutReporting(() => toggle())
     })
     .catch(() => {})
 }
@@ -243,6 +358,7 @@ export function enableFollow(follow: boolean): void {
 }
 
 useRoom.subscribe((next, prev) => {
+  if (reporting) return
   if (!next.joined) {
     lastKey = ''
     return
