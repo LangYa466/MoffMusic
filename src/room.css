@@ -1,0 +1,338 @@
+dialog.room {
+  --room-inset: 24px;
+  width: min(490px, 94vw);
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0 var(--room-inset) var(--room-inset);
+  overflow: auto;
+}
+.room-head,
+.room-track,
+.room-row,
+.room-controls,
+.room-members,
+.room-exit,
+.room-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.room-head {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--paper);
+  z-index: 1;
+  padding: 19px 0 16px;
+}
+.room-head > svg,
+.room-pick,
+.room-retry,
+.room-danger {
+  color: var(--berry);
+}
+.room-head h2 {
+  margin: 0 auto 0 0;
+  font-size: 21px;
+  letter-spacing: -0.02em;
+}
+.room-head button,
+.room-share {
+  border-radius: 50%;
+  background: var(--shelf);
+  width: 36px;
+  height: 36px;
+}
+.room :is(button, a) {
+  user-select: none;
+}
+.room p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.room .room-failure {
+  margin-top: 10px;
+  color: var(--berry);
+}
+.room-track {
+  gap: 14px;
+}
+.room-track .art {
+  width: 64px;
+  border-radius: 10px;
+  box-shadow: 0 4px 12px var(--shadow);
+}
+.room-title,
+.room-field {
+  flex: 1;
+  min-width: 0;
+}
+.room-title strong,
+.room-track .art + .room-title small,
+.room-members span[title],
+.room-list button span:nth-child(2) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.room-title strong {
+  font-weight: 650;
+  font-size: 17px;
+}
+.room-title small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.room-pick {
+  flex-shrink: 0;
+  background: var(--shelf);
+  padding: 10px 17px;
+  border-radius: 24px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.room-lobby form {
+  margin-top: 22px;
+  border-top: 1px solid var(--separator);
+  padding-top: 18px;
+}
+.room-lobby label,
+.room-list h3 {
+  display: block;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--ink);
+  margin: 0 0 10px;
+}
+.room-row {
+  min-height: 42px;
+  gap: 8px;
+}
+.room-field {
+  padding: 0 12px;
+  height: 42px;
+  border-radius: 11px;
+  gap: 8px;
+  background: var(--shelf);
+  color: var(--muted);
+}
+.room-field:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.room-field input {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  outline: none;
+  border: none;
+  background: transparent;
+  font-size: 14px;
+  color: var(--ink);
+}
+.room-field input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.room-field button {
+  margin-right: -8px;
+}
+.room .accent {
+  min-height: 40px;
+  padding-inline: 16px;
+}
+.room .accent:disabled {
+  background: var(--shelf);
+  color: var(--muted);
+  opacity: 1;
+}
+.room-members {
+  color: var(--muted);
+  font-size: 13px;
+  gap: 7px;
+  margin: -8px 0 12px;
+}
+.room-members span:first-of-type {
+  flex-shrink: 0;
+}
+.room-members button {
+  margin: 0 -7px 0 auto;
+}
+.room-body {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.room-controls {
+  gap: 1px;
+}
+.room-controls button {
+  border-radius: 50%;
+  width: 34px;
+  height: 36px;
+}
+.room-controls .room-play {
+  width: 40px;
+  height: 40px;
+  background: var(--shelf);
+}
+.room-playback .progress {
+  margin: 19px 0 14px;
+  color: var(--muted);
+}
+.room-playback .progress input {
+  color: var(--berry);
+}
+.room-invitation {
+  margin-top: 14px;
+}
+.room-share span {
+  display: none;
+}
+.room-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.room-list {
+  margin-top: 18px;
+}
+.room-list h3 small {
+  font-weight: 400;
+  margin-left: 4px;
+}
+.room-list ol {
+  position: relative;
+  list-style: none;
+  margin: 0 -6px;
+  padding: 0;
+  max-height: clamp(88px, 24dvh, 216px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.room-list button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 8px;
+  min-height: 39px;
+  padding: 6px 10px 6px 4px;
+  text-align: start;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  outline-offset: -3px;
+}
+.room-list button span:first-child {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.room-list button[aria-current] {
+  background: color-mix(in srgb, var(--berry) 9%, transparent);
+  color: var(--berry);
+  font-weight: 600;
+}
+.room-list [aria-current] :is(small, span:first-child) {
+  color: inherit;
+}
+.room-exit {
+  padding-top: 12px;
+  margin: 16px 0 -8px;
+  border-top: 1px solid var(--separator);
+  font-size: 14px;
+}
+.room-exit > :first-child {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.room-exit button:last-child {
+  margin-right: -7px;
+}
+.room .error {
+  position: static;
+  transform: none;
+  margin: 14px auto 0;
+  max-width: 100%;
+  width: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+@media (max-width: 540px) {
+  dialog.room {
+    --room-inset: 18px;
+    width: 100%;
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)));
+    margin: auto 0 0;
+    border-radius: 22px 22px 0 0;
+    padding-bottom: max(22px, env(safe-area-inset-bottom));
+  }
+  .room-head {
+    padding: 14px 0;
+  }
+  .room-track {
+    gap: 10px;
+  }
+  .room-track .art {
+    width: 50px;
+    border-radius: 8px;
+  }
+  .room-title strong {
+    font-size: 16px;
+  }
+  .room-field input {
+    font-size: 16px;
+  }
+  .room .accent {
+    padding-inline: 13px;
+  }
+  .room-controls button,
+  .room-list button,
+  .room-exit button {
+    min-height: 42px;
+  }
+  .room-lobby .room-row {
+    flex-wrap: wrap;
+  }
+  .room-lobby .room-field {
+    min-width: min(230px, 100%);
+  }
+  .room-lobby form button.accent {
+    flex: 1 0 auto;
+  }
+}
+@media (max-width: 420px) {
+  .room-invitation .room-row {
+    flex-wrap: wrap;
+  }
+  .room-invitation .room-field {
+    flex-basis: 100%;
+  }
+  .room-invitation :is(.accent, .room-share) {
+    flex: 1 0 auto;
+    border-radius: 22px;
+    height: 42px;
+    width: auto;
+    font-size: 14px;
+  }
+  .room-share span {
+    display: inline;
+  }
+}
+@media (max-width: 370px) {
+  .room-playback .room-track {
+    flex-wrap: wrap;
+  }
+  .room-controls {
+    width: 100%;
+    justify-content: center;
+    gap: 16px;
+  }
+}

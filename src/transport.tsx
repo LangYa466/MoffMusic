@@ -1,9 +1,9 @@
 import { ChevronDown, Maximize2, Volume2, VolumeX, X } from 'lucide-react'
-import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { time, type Song } from './catalog'
 import { SyncedLines } from './features'
 import { Glyph } from './icons'
-import { joinRoom, leaveRoom, useRoom } from './listen'
+import { useRoom } from './listen'
 import { cycle, play, seek, setShuffle, skip, toggle, usePlayer, volume } from './player'
 import { Artists, Cover, Feedback, Like, link, TrackList } from './shared'
 import { useText } from './language'
@@ -89,7 +89,7 @@ function Controls() {
     </div>
   )
 }
-function Progress() {
+export function Progress() {
   const tr = useText()
   const duration = usePlayer((s) => s.duration)
   const t = usePlayer((s) => s.position)
@@ -233,85 +233,6 @@ export function QueuePanel() {
     </Modal>
   )
 }
-export function RoomPanel() {
-  const tr = useText()
-  const room = useRoom((s) => s.room)
-  const joined = useRoom((s) => s.joined)
-  const syncing = useRoom((s) => s.syncing)
-  const error = useRoom((s) => s.error)
-  const playing = useRoom((s) => s.playing)
-  const playingFlag = useRoom((s) => s.playingFlag)
-  const queue = useRoom((s) => s.queue)
-  const [entry, setEntry] = useState('')
-  const close = () => usePlayer.setState({ panel: '' })
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    joinRoom(entry)
-  }
-  return (
-    <Modal className="queue room" name={tr('一起聽')}>
-      <div>
-        <div className="line">
-          <h2>{tr('一起聽')}</h2>
-          {joined && <small>{syncing ? tr('同步中…') : tr('已暫停同步')}</small>}
-          <button title={tr('關閉一起聽')} onClick={close}>
-            <X size={19} />
-          </button>
-        </div>
-        {joined ? (
-          <>
-            <p className="room-status">
-              {room}
-              {playing && playingFlag ? tr('　正在播放') : playing ? tr('　已暫停') : tr('　房內沒有歌曲')}
-            </p>
-            {playing && (
-              <p className="room-playing">
-                {tr(playing.name)}
-                {playing.artists.length ? ` — ${playing.artists.map((a) => a.name).join('、')}` : ''}
-              </p>
-            )}
-            {queue.length > 1 && (
-              <ol className="room-queue">
-                {queue.map((item) => (
-                  <li key={`${item.id}-${item.mid}`}>{tr(item.name)}</li>
-                ))}
-              </ol>
-            )}
-            {error && (
-              <p className="room-status" role="alert">
-                {tr(error)}
-              </p>
-            )}
-            <button className="room-leave" onClick={leaveRoom}>
-              {tr('離開房間')}
-            </button>
-          </>
-        ) : (
-          <form onSubmit={submit}>
-            <p className="room-status">{tr('貼上朋友分享的邀請連結或房間 ID，跟著對方一起聽。')}</p>
-            <label className="room-entry accent">
-              <input
-                value={entry}
-                onChange={(e) => setEntry(e.target.value)}
-                placeholder={tr('邀請連結或房間 ID')}
-                autoFocus
-                enterKeyHint="go"
-              />
-            </label>
-            {error && (
-              <p className="room-status" role="alert">
-                {tr(error)}
-              </p>
-            )}
-            <button className="room-join" disabled={!entry.trim() || syncing}>
-              {syncing ? tr('加入中…') : tr('加入房間')}
-            </button>
-          </form>
-        )}
-      </div>
-    </Modal>
-  )
-}
 export function SidePlayer() {
   const tr = useText()
   const rail = usePlayer((s) => s.rail)
@@ -351,6 +272,7 @@ export function SidePlayer() {
 }
 export function Transport() {
   const tr = useText()
+  const inRoom = useRoom((s) => s.joined)
   const track = usePlayer((s) => s.tracks[s.index])
   const loading = usePlayer((s) => s.loading)
   const panel = usePlayer((s) => s.panel)
@@ -404,7 +326,10 @@ export function Transport() {
           </button>
           <button
             title={tr('一起聽')}
-            aria-pressed={panel === 'room'}
+            className={inRoom ? 'enabled' : undefined}
+            aria-label={tr(inRoom ? '一起聽，已加入房間' : '一起聽')}
+            aria-haspopup="dialog"
+            aria-expanded={panel === 'room'}
             onClick={() => usePlayer.setState({ panel: panel === 'room' ? '' : 'room' })}
           >
             <Glyph name="room" />

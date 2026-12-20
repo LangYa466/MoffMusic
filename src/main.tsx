@@ -8,7 +8,10 @@ import { ArtistPage, Library, Radio, RecordPage, SearchBar, SearchPage, SongPage
 import { LocalMusic } from './features'
 import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
 import { Cover, FavoritesProvider, Feedback, LoginButton, playlistLink, useAccount } from './shared'
-import { LyricsPage, Modal, QueuePanel, RoomPanel, SidePlayer, Transport } from './transport'
+import { LyricsPage, Modal, QueuePanel, SidePlayer, Transport } from './transport'
+import { RoomPanel } from './room'
+import { closeRoom, resetRoom, useRoom } from './listen'
+import './roomPlayback'
 import { Settings, UpdateNotice, useSettings } from './settings'
 import { useLanguage, useText, changeLanguage } from './language'
 import { usePreferences } from './preferences'
@@ -20,7 +23,7 @@ const cache = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } },
 })
 const channels = { qqmusic: 'QQ 音樂', qq: 'QQ', wechat: '微信' }
-function Login() {
+function Login({ fromRoom }: { fromRoom: boolean }) {
   const tr = useText()
   const [channel, setChannel] = useState<keyof typeof channels>('qqmusic')
   const [attempt, setAttempt] = useState(0)
@@ -41,8 +44,11 @@ function Login() {
       if (code === 803) {
         key = ''
         await cache.resetQueries({ queryKey: ['account'] })
+        if (!active) return
         void cache.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
         loginComplete()
+        useRoom.setState({ needsLogin: false, error: '' })
+        if (fromRoom) usePlayer.setState({ panel: 'room' })
       } else if (code === 801 || code === 802) {
         if (code === 802) setMessage('請在手機上確認登入')
         timer = window.setTimeout(() => check().catch(failed), 1800)
@@ -178,6 +184,10 @@ function App() {
     if (kind === 'search' && !query) main.current?.querySelector<HTMLInputElement>('.search input')?.focus()
   }, [kind, query])
   const panel = usePlayer((s) => s.panel)
+  const [roomLogin, setRoomLogin] = useState(false)
+  useEffect(() => {
+    if (panel !== 'login') setRoomLogin(false)
+  }, [panel])
   useEffect(() => {
     if (!account.data) return
     const controller = new AbortController()
@@ -189,6 +199,10 @@ function App() {
         await api('/login/refresh', {}, {}, controller.signal)
       } catch (error) {
         if (error instanceof LoginRequired && !controller.signal.aborted) {
+          if (useRoom.getState().room || useRoom.getState().pending) {
+            resetRoom()
+            useRoom.setState({ needsLogin: true, error: '登入狀態已失效，請重新登入。' })
+          }
           cache.setQueryData(['account'], null)
           cache.removeQueries({
             predicate: (q) => ['library', 'likes', 'own', 'radio'].includes(String(q.queryKey[0])),
@@ -289,6 +303,8 @@ function App() {
     }
   }, [])
   async function logout() {
+    if (useRoom.getState().joined) await closeRoom()
+    resetRoom()
     await api('/logout')
     void play([], -1)
     location.hash = 'home'
@@ -408,8 +424,15 @@ function App() {
       </nav>
       {track && <LyricsPage track={track} />}
       {panel === 'queue' && <QueuePanel />}
-      {panel === 'login' && <Login />}
-      {panel === 'room' && <RoomPanel />}
+      {panel === 'login' && <Login fromRoom={roomLogin} />}
+      {panel === 'room' && (
+        <RoomPanel
+          onLogin={() => {
+            setRoomLogin(true)
+            usePlayer.setState({ panel: 'login' })
+          }}
+        />
+      )}
       {tab && <Settings tab={tab} />}
       {guide && <Welcome />}
       <UpdateNotice blocked={guide || !!tab || !!panel} />

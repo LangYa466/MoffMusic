@@ -1,6 +1,7 @@
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
+import { wave } from './wave.mjs'
 
 const base = process.env.MOFF_URL || 'http://127.0.0.1:5173'
 const browser = await chromium.launch({ headless: true, channel: 'chrome', args: ['--mute-audio'] })
@@ -29,24 +30,6 @@ async function searchResults(tab, selector) {
   await result.or(refused).first().waitFor()
   if (await refused.isVisible()) await page.getByText('再試一次').click()
   await result.waitFor()
-}
-function wave(seconds) {
-  const size = seconds * 16000
-  const data = Buffer.alloc(44 + size)
-  data.write('RIFF')
-  data.writeUInt32LE(size + 36, 4)
-  data.write('WAVEfmt ', 8)
-  data.writeUInt32LE(16, 16)
-  data.writeUInt16LE(1, 20)
-  data.writeUInt16LE(1, 22)
-  data.writeUInt32LE(8000, 24)
-  data.writeUInt32LE(16000, 28)
-  data.writeUInt16LE(2, 32)
-  data.writeUInt16LE(16, 34)
-  data.write('data', 36)
-  data.writeUInt32LE(size, 40)
-  for (let i = 0; i < size; i += 2) data.writeInt16LE(Math.round(500 * Math.sin(i * 0.13)), 44 + i)
-  return data
 }
 async function testStationPlayback() {
   const tab = await browser.newPage()

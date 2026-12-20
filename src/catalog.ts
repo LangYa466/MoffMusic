@@ -152,6 +152,10 @@ export async function api(
     const failure = await response.json()
     if (failure.upstreamCode === 2001) throw new Error('QQ 音樂暫時拒絕這次搜尋。請稍後重試，或登入後搜尋。')
   }
+  if (path.startsWith('/listen/') && !response.ok) {
+    const failure = await response.json().catch(() => null)
+    if (typeof failure?.message === 'string' && failure.message) throw new Error(failure.message)
+  }
   if (!response.ok) throw new Error(`QQ 音樂無法完成要求（${response.status}），請稍後重試。`)
   return response.json()
 }

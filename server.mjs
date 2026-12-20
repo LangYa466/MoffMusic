@@ -8,6 +8,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import express from 'express'
 import { catalogPage } from './catalog-requests.mjs'
+import {
+  InvitationError,
+  isInviteUrl,
+  parseInvitation,
+  parseInviteUrl,
+  validInviter,
+  validRoomID,
+} from './listen-links.mjs'
 
 const require = createRequire(import.meta.url)
 const { handleRequest } = require('@yakult-green-tea/qq-music-api/serverless')
@@ -104,6 +112,7 @@ const detail = /^\/(getSongInfo|getMusicPlay|getSongListDetail)\/[A-Za-z0-9]*\/?
 // Method names and request/response shapes come from QQMusic PC 22.92 (see QQMusicAPI/REVERSE_NOTES.md).
 const ltModules = {
   entry: ['music.lightUGCRoom.LightUGCRoomSvr', 'LightUGCRoomEntry'],
+  create: ['music.lightUGCRoom.LightUGCRoomSvr', 'LightUGCRoomCreate'],
   quit: ['music.lightUGCRoom.LightUGCRoomSvr', 'LightUGCRoomQuit'],
   heartbeat: ['music.lightUGCRoom.LightUGCRoomSvr', 'LightUGCRoomHeartBeat'],
   songOper: ['music.lightUGCRoom.LightUGCRoomSongSvr', 'LightUGCRoomSongOper'],
@@ -119,33 +128,117 @@ const ltProtocol = (() => {
   }
 })()
 
-async function listenTogether(req, res) {
-  const action = ltModules[req.params.action]
-  if (!action) return res.sendStatus(404)
+const PC_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+async function credentialOf(req) {
   const cookie = req.headers.cookie || ''
   const token = /(?:^|;\s*)qqmusic_session=([^;]+)/.exec(cookie)?.[1] || ''
-  if (!token) return res.status(401).json({ code: 401, message: '請先登入 QQ 音樂' })
+  if (!token) return { missing: true, credential: null }
   const secrets = { current: env.QQ_SESSION_SECRET, previous: process.env.QQ_SESSION_SECRET_PREVIOUS }
-  let credential = null
   try {
     const session = await ltProtocol.createResolver({ secrets }).resolve(decodeURIComponent(token))
-    credential = session?.credential ?? null
+    return { missing: false, credential: session?.credential ?? null }
   } catch {
-    credential = null
+    return { missing: false, credential: null }
   }
-  if (!credential) return res.status(401).json({ code: 401, message: '登入狀態已失效，請重新登入' })
-  const param = { ...req.body, showID: String(req.body?.showID ?? '') }
-  if (!param.showID) return res.status(400).json({ code: 400, message: '缺少房間 ID（showID）' })
+}
+
+function unauthorized(res, auth) {
+  return res.status(401).json({ code: 401, message: auth.missing ? '請先登入 QQ 音樂' : '登入狀態已失效，請重新登入' })
+}
+
+async function musicuCall(action, module, method, param, credential) {
+  return ltProtocol.musicu.callWebPlayerMusicu(
+    ltProtocol.authHttp.createFetchAuthHttpClient(),
+    `listen-together.${action}`,
+    module,
+    method,
+    param,
+    credential,
+  )
+}
+
+async function resolveListenLink(req, res) {
+  let signal
+  try {
+    let current = parseInvitation(req.body?.text ?? req.body?.url)
+    const visited = new Set()
+    while (current instanceof URL) {
+      if (visited.size >= 6 || visited.has(current.href)) {
+        throw new InvitationError('邀請連結轉址次數過多，請改用房間 ID。')
+      }
+      visited.add(current.href)
+      // One deadline for the whole chain, shorter than the client's 25-second timeout.
+      signal ??= AbortSignal.timeout(16000)
+      const response = await fetch(current, {
+        redirect: 'manual',
+        headers: { 'User-Agent': PC_USER_AGENT, Accept: 'text/html,application/xhtml+xml' },
+        signal,
+      })
+      await response.body?.cancel()
+      const location = response.headers.get('location')
+      if (![301, 302, 303, 307, 308].includes(response.status) || !location) {
+        throw new InvitationError('連結裡沒有房間 ID，請確認邀請是否已過期或改用房間 ID。')
+      }
+      current = parseInviteUrl(location, current)
+    }
+    return res.json({ code: 0, data: current })
+  } catch (error) {
+    if (error instanceof InvitationError) return res.status(400).json({ code: 400, message: error.message })
+    if (signal?.aborted) return res.status(504).json({ code: 504, message: '解析邀請逾時，請改用房間 ID。' })
+    return res.status(502).json({ code: 502, message: '無法解析邀請連結，請稍後重試或改用房間 ID。' })
+  }
+}
+
+async function listenInvite(req, res) {
+  const auth = await credentialOf(req)
+  if (!auth.credential) return unauthorized(res, auth)
+  const showID = req.body?.showID
+  if (!validRoomID(showID)) return res.status(400).json({ code: 400, message: '缺少有效的房間 ID（showID）' })
+  const provided = req.body?.encryptUin
+  if (provided !== undefined && !validInviter(provided)) {
+    return res.status(400).json({ code: 400, message: '邀請人識別碼不正確，請重新加入房間。' })
+  }
+  const encryptUin = provided ?? auth.credential.encryptUin
+  if (!validInviter(encryptUin)) return res.status(502).json({ code: 502, message: '登入資料缺少有效的分享識別。' })
+  const rawSongID = Number(req.body?.songID)
+  const songID = Number.isFinite(rawSongID) && rawSongID > 0 ? Math.trunc(rawSongID) : 0
+  const shareUin = encodeURIComponent(encryptUin).replace(/\*/g, '%2A')
+  const longUrl =
+    'https://i.y.qq.com/n2/m/share/listen_together/index.html' +
+    `?share_encrypt_uin=${shareUin}&showid=${encodeURIComponent(showID)}&songid=${songID}`
+  let url = longUrl
+  try {
+    const data = await musicuCall(
+      'longToShort',
+      'music.shortUrl.sUrl',
+      'LongToShort',
+      { longUrl, token: 'backdoor', expire: 864000 },
+      auth.credential,
+    )
+    if (isInviteUrl(data?.shortUrl)) url = data.shortUrl
+  } catch {
+    // Short links are optional; the long URL opens the same invite page.
+  }
+  res.json({ code: 0, data: { url, longUrl, showID, encryptUin } })
+}
+
+async function listenTogether(req, res) {
+  if (!Object.hasOwn(ltModules, req.params.action)) return res.sendStatus(404)
+  const action = ltModules[req.params.action]
+  const auth = await credentialOf(req)
+  if (!auth.credential) return unauthorized(res, auth)
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  if (req.params.action !== 'create' && !validRoomID(body.showID)) {
+    return res.status(400).json({ code: 400, message: '缺少有效的房間 ID（showID）' })
+  }
+  if (req.params.action === 'entry' && body.fromEncryptedUin !== undefined && !validInviter(body.fromEncryptedUin)) {
+    return res.status(400).json({ code: 400, message: '邀請人識別碼不正確，請重新複製邀請連結。' })
+  }
   const [module, method] = action
   try {
-    const data = await ltProtocol.musicu.callWebPlayerMusicu(
-      ltProtocol.authHttp.createFetchAuthHttpClient(),
-      `listen-together.${req.params.action}`,
-      module,
-      method,
-      param,
-      credential,
-    )
+    const data = await musicuCall(req.params.action, module, method, body, auth.credential)
     res.json({ code: 0, data })
   } catch (error) {
     const status = error?.httpStatus >= 400 && error.httpStatus < 500 ? error.httpStatus : 502
@@ -265,7 +358,7 @@ app.get('/audio/:id', async (req, res) => {
     else res.destroy()
   }
 })
-app.use('/api', express.json({ limit: '4kb' }), (req, res, next) => {
+app.use('/api', express.json({ limit: '128kb' }), (req, res, next) => {
   res.set('Cache-Control', 'private, no-store')
   if (req.get('X-Moff') !== '1' || (req.get('Origin') && req.get('Origin') !== `http://${req.headers.host}`)) {
     return res.sendStatus(403)
@@ -273,6 +366,8 @@ app.use('/api', express.json({ limit: '4kb' }), (req, res, next) => {
   next()
 })
 app.get('/api/catalog/:kind/:id', catalogPage)
+app.post('/api/listen/resolve', resolveListenLink)
+app.post('/api/listen/invite', listenInvite)
 app.post('/api/listen/:action', listenTogether)
 app.use('/api', async (req, res) => {
   const write = req.method === 'POST' && ['/user/song/like', '/login/refresh'].includes(req.path)
@@ -324,6 +419,12 @@ app.use('/api', async (req, res) => {
   }
   if (req.path === '/login/qr/check') return res.status(response.status).json({ code: result.code })
   res.status(response.status).json(result)
+})
+app.use('/api', (error, req, res, next) => {
+  if (res.headersSent) return next(error)
+  if (error?.type === 'entity.too.large') return res.status(413).json({ code: 413, message: '請求內容過大。' })
+  if (error?.type === 'entity.parse.failed') return res.status(400).json({ code: 400, message: '請求格式不正確。' })
+  res.status(502).json({ code: 502, message: '伺服器內部錯誤，請稍後重試。' })
 })
 export async function startServer({ directory, port, key, dev = false }) {
   desktopKey = key

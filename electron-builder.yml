@@ -12,6 +12,7 @@ files:
   - preload.cjs
   - server.mjs
   - catalog-requests.mjs
+  - listen-links.mjs
   - package.json
   - dist/**/*
   - build/icon.png
