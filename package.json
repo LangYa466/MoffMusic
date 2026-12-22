@@ -8,7 +8,7 @@
   "license": "AGPL-3.0-only",
   "homepage": "https://github.com/LangYa466/MoffMusic",
   "repository": "github:LangYa466/MoffMusic",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "private": true,
   "type": "module",
   "engines": {
