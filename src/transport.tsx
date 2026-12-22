@@ -66,7 +66,7 @@ function Controls() {
   const mode = usePlayer((s) => s.mode)
   const shuffle = usePlayer((s) => s.shuffle)
   const playing = usePlayer((s) => s.playing)
-  const empty = usePlayer((s) => !s.tracks.length)
+  const empty = usePlayer((s) => !s.tracks[s.index])
   const loading = usePlayer((s) => s.loading)
   return (
     <div className="controls">
@@ -143,7 +143,7 @@ function Volume() {
 function Lines({ track }: { track: Song }) {
   return (
     <Suspense fallback={<Feedback error={null} />}>
-      <SyncedLines key={track.mid} />
+      {track.mid ? <SyncedLines key={track.mid} /> : <Feedback error={null} />}
     </Suspense>
   )
 }
@@ -175,7 +175,11 @@ export function LyricsPage({ track }: { track: Song }) {
         </div>
         <div className="metadata">
           <div>
-            <a href={link('song', track.mid, track.name)}>{tr(track.name)}</a>
+            {track.mid ? (
+              <a href={link('song', track.mid, track.name)}>{tr(track.name)}</a>
+            ) : (
+              <span>{tr(track.name)}</span>
+            )}
             <Artists list={track.artists} />
           </div>
           <Like track={track} />
@@ -203,6 +207,7 @@ export function LyricsPage({ track }: { track: Song }) {
 }
 function QueueContents({ close }: { close: () => void }) {
   const tr = useText()
+  const inRoom = useRoom((s) => s.joined)
   const tracks = usePlayer((s) => s.tracks)
   const current = usePlayer((s) => s.index)
   const ref = useRef<HTMLDivElement>(null)
@@ -212,11 +217,13 @@ function QueueContents({ close }: { close: () => void }) {
   return (
     <div ref={ref}>
       <div className="line">
-        <h2>{tr('播放列表')}</h2>
+        <h2>{tr(inRoom ? '房間歌單' : '播放列表')}</h2>
         <small>{tracks.length} 首</small>
-        <button disabled={!tracks.length} onClick={() => play([], -1)}>
-          清空
-        </button>
+        {!inRoom && (
+          <button disabled={!tracks.length} onClick={() => play([], -1)}>
+            清空
+          </button>
+        )}
         <button title={tr('關閉播放列表')} onClick={close}>
           <X size={19} />
         </button>

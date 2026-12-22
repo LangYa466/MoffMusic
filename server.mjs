@@ -150,7 +150,7 @@ function unauthorized(res, auth) {
 
 async function musicuCall(action, module, method, param, credential) {
   return ltProtocol.musicu.callWebPlayerMusicu(
-    ltProtocol.authHttp.createFetchAuthHttpClient(),
+    ltProtocol.authHttp.createFetchAuthHttpClient(action === 'heartbeat' ? { budgetMs: 3500 } : {}),
     `listen-together.${action}`,
     module,
     method,
@@ -239,10 +239,17 @@ async function listenTogether(req, res) {
   const [module, method] = action
   try {
     const data = await musicuCall(req.params.action, module, method, body, auth.credential)
+    if (Number(data.retCode))
+      throw new ltProtocol.musicu.QqProtocolError(req.params.action, Number(data.retCode), 0, 200)
     res.json({ code: 0, data })
   } catch (error) {
+    const code = error.upstreamCode
+    if (code === 1000) return unauthorized(res, auth)
+    if (code === 11001 || (code === 11000 && req.params.action === 'heartbeat'))
+      return res.status(410).json({ code, message: '一起聽已結束或你已離開房間。' })
+    if (code === 10003) return res.status(409).json({ code, message: 'QQ 音樂未接受這次操作，請確認房間狀態後重試。' })
     const status = error?.httpStatus >= 400 && error.httpStatus < 500 ? error.httpStatus : 502
-    res.status(status).json({ code: error?.upstreamCode ?? 502, message: error?.message ?? '一起聽要求失敗' })
+    res.status(status).json({ code: code ?? status, message: '一起聽要求失敗，請稍後重試。' })
   }
 }
 const app = express()

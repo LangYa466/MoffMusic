@@ -49,8 +49,8 @@ function Lobby({ onLogin }: { onLogin: () => void }) {
     void joinRoom(draft)
   }
   function create() {
-    const { tracks, index, position, playing, mode } = usePlayer.getState()
-    void createRoom({ songs: tracks, index, position, playing, mode })
+    const { tracks, index, position, playing, mode, shuffle } = usePlayer.getState()
+    void createRoom({ songs: tracks, index, position, playing, mode, shuffle })
   }
   function edit(value: string) {
     useRoom.setState({ draft: value, error: '' })
@@ -260,11 +260,11 @@ const RoomQueue = memo(function RoomQueue({ tracks, index }: { tracks: Song[]; i
             <button
               aria-current={i === index ? 'true' : undefined}
               disabled={!canShare(track)}
-              title={tr(track.name)}
+              title={tr(track.name || `歌曲 ${track.id}`)}
               onClick={() => reportAction({ type: 'song', song: track, index: i })}
             >
               <span>{i === index ? <Glyph name="playing" size={15} /> : i + 1}</span>
-              <span>{tr(track.name)}</span>
+              <span>{tr(track.name || `歌曲 ${track.id}`)}</span>
               <small>{track.duration > 0 && time(track.duration)}</small>
             </button>
           </li>
@@ -317,7 +317,7 @@ function ActiveRoom() {
   async function refresh() {
     setRefreshing(true)
     try {
-      await refreshRoom()
+      await refreshRoom(true)
     } finally {
       setRefreshing(false)
     }

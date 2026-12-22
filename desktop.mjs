@@ -99,6 +99,10 @@ async function launch() {
     },
   })
   const contents = window.webContents
+  ipcMain.on('room:active', (event, active) => {
+    if (event.sender === contents && event.senderFrame === contents.mainFrame && typeof active === 'boolean')
+      contents.setBackgroundThrottling(!active)
+  })
   if (mac)
     window.on('close', (event) => {
       if (!quitting && !offscreen) {

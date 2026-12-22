@@ -32,6 +32,62 @@ function dbus(method, ...params) {
 }
 const property = (name) => dbus('org.freedesktop.DBus.Properties.Get', player, name)
 const set = (name, value) => dbus('org.freedesktop.DBus.Properties.Set', player, name, `<${value}>`)
+
+async function roomTrackIds(page) {
+  const tracks = [
+    { songID: 71, title: 'First', songDuration: 60000 },
+    { songID: 72, title: 'Second', songDuration: 60000 },
+  ]
+  let index = 0
+  const lookup = Promise.withResolvers()
+  await page.route('**/room.wav', (route) => route.fulfill({ contentType: 'audio/wav', body: wave(330) }))
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const ok = (data) => route.fulfill({ json: { code: 0, data } })
+    if (path === '/api/login/status') return ok({ profile: { nickname: 'Guest' } })
+    if (path === '/api/listen/invite') return ok({ url: 'https://c6.y.qq.com/base/fcgi-bin/u?__=example' })
+    if (path.startsWith('/api/listen/')) {
+      const action = request.postDataJSON()
+      if (action.cmd === 4) index = action.songPlaying.songIndex
+      return ok({ songList: tracks, songInfo: { playingSongInfo: tracks[index], playStatus: 1, songOffset: 0 } })
+    }
+    if (path.startsWith('/api/catalog/song/')) {
+      const id = Number(path.split('/').at(-1))
+      if (id === 72) await lookup.promise
+      return route.fulfill({ json: { track: { id, mid: `mid${id}`, singer: [{ name: 'Artist' }], interval: 60 } } })
+    }
+    if (path.startsWith('/api/getMusicPlay/'))
+      return ok({ playUrl: { [path.split('/').at(-1)]: { url: '/room.wav' } } })
+    return ok({})
+  })
+  await page.reload()
+  await page.locator('footer').getByTitle('一起聽').click()
+  const room = page.getByRole('dialog', { name: '一起聽' })
+  const input = room.getByRole('textbox', { name: '加入房間' })
+  await input.fill('desktop-room')
+  await input.press('Enter')
+  await page.waitForFunction(() => navigator.mediaSession.playbackState === 'playing')
+  const first = property('Metadata').match(/objectpath '([^']+)'/)?.[1]
+  assert.ok(first)
+  const pending = page.waitForRequest('**/api/catalog/song/72')
+  await room.getByTitle('下一首').click()
+  await pending
+  const loading = property('Metadata')
+  const second = loading.match(/objectpath '([^']+)'/)?.[1]
+  assert.match(loading, /Second/)
+  assert.ok(second && second !== first)
+  lookup.resolve()
+  await page.waitForFunction(
+    () => navigator.mediaSession.metadata?.artist === 'Artist' && navigator.mediaSession.playbackState === 'playing',
+  )
+  const resolved = property('Metadata')
+  assert.match(resolved, /Artist/)
+  assert.equal(resolved.match(/objectpath '([^']+)'/)?.[1], second)
+  assert.equal(property('CanSeek').includes('true'), true)
+  console.log('MPRIS room switch kept a distinct, stable track ID before and after MID resolution')
+}
+
 function wave(frequency) {
   const samples = 8000 * 60
   const data = Buffer.alloc(44 + samples * 2)
@@ -136,6 +192,7 @@ try {
   }
   await page.getByText('清空本機清單').click()
   await page.waitForFunction(() => navigator.mediaSession.metadata === null)
+  if (linux) await roomTrackIds(page)
   assert.deepEqual(errors, [])
   await app.close()
   app = await launch()

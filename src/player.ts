@@ -43,7 +43,7 @@ export const usePlayer = create<
   sleepAt: 0,
 }))
 const { getState: state, setState: update } = usePlayer
-type RoomListener = (action: RoomReport, position: number) => void
+type RoomListener = (action: RoomReport, position: number) => boolean
 let roomListener: RoomListener | undefined
 let roomSkip: ((direction: 1 | -1, ended: boolean) => boolean) | undefined
 /** Registers the listen-together outlet for local playback actions. */
@@ -52,13 +52,14 @@ export function watchRoom(listener: RoomListener, skip: NonNullable<typeof roomS
   roomSkip = skip
 }
 function report(action: RoomReport) {
-  roomListener?.(action, audio.readyState ? audio.currentTime : state().position)
+  return roomListener?.(action, audio.readyState ? audio.currentTime : state().position)
 }
 type RoomTarget = { playing: boolean; position: () => number }
 let target: RoomTarget | undefined
 let startPosition: (() => number) | undefined
 let pending: AbortController | undefined
 let loginResume = false
+let roomActive = false
 let context: AudioContext | undefined
 let applySound: ((sound: Sound) => void) | undefined
 let sleepTimer: number | undefined
@@ -85,8 +86,8 @@ export function sleepAfter(minutes: number) {
 
 function playbackSettings() {
   const { speed, pitch } = usePreferences.getState()
-  audio.defaultPlaybackRate = speed
-  audio.playbackRate = speed
+  audio.defaultPlaybackRate = roomActive ? 1 : speed
+  audio.playbackRate = audio.defaultPlaybackRate
   audio.preservesPitch = pitch
 }
 
@@ -105,7 +106,8 @@ function mediaInfo() {
       : null
   const info = track
     ? {
-        id: track.mid,
+        // Room songs have a numeric ID before the playback MID is resolved.
+        id: !track.local && Number.isSafeInteger(track.id) && track.id > 0 ? `qq:${track.id}` : track.mid,
         title: t(track.name),
         artists: track.artists.map((a) => t(a.name)),
         album: t(track.album.name),
@@ -161,6 +163,7 @@ audio.onpause = () => {
 }
 audio.onended = () => {
   if (!audio.ended || target?.playing === false) return
+  update({ playing: false, loading: false })
   skip(1, true)
   syncTransport()
 }
@@ -195,14 +198,14 @@ async function appendPage(current: Feed) {
 }
 
 export function play(tracks: Song[], index = 0, history: number[] = [], autoplay = true, source?: StationSource) {
+  const track = tracks[index]
+  if (track && autoplay && report({ type: 'song', song: track, index: tracks === state().tracks ? index : undefined }))
+    return Promise.resolve()
   if (source || tracks !== state().tracks) {
     feed?.controller.abort()
     feed = source ? { ...source, controller: new AbortController() } : undefined
   }
-  const result = playCurrent(tracks, index, history, autoplay)
-  const track = tracks[index]
-  if (track && autoplay) report({ type: 'song', song: track })
-  return result
+  return playCurrent(tracks, index, history, autoplay)
 }
 
 export function hasSongMid(track: Song) {
@@ -246,16 +249,15 @@ async function playCurrent(
   try {
     if (autoplay && !resolve) enableAudio()
     if (resolve) {
-      // The numeric ID selects the song; the endpoint also requires a mid path segment.
-      const result = await api('/getSongInfo/x/' + track.id, {}, undefined, request.signal)
+      const result = await api('/catalog/song/' + track.id, {}, undefined, request.signal)
       if (request.signal.aborted) return
-      const info = song(result.response?.songinfo?.data?.track_info ?? {})
-      if (!hasSongMid(info) || (info.id && info.id !== track.id)) throw new Error('查無這首歌的播放資料。')
+      const info = song(result)
+      if (!hasSongMid(info) || info.id !== track.id) throw new Error('查無這首歌的播放資料。')
       const current = state()
       if (current.tracks[current.index] !== track) return
       // A pause/resume may have arrived while resolving the same numeric song ID.
       if (target) autoplay = target.playing
-      track = { ...info, id: track.id, name: info.name || track.name, duration: info.duration || track.duration }
+      track = { ...info, name: info.name || track.name, duration: info.duration || track.duration }
       update({ tracks: current.tracks.with(current.index, track), duration: track.duration, loading: autoplay })
       mediaInfo()
       if (!autoplay || request.signal.aborted) return
@@ -293,9 +295,12 @@ export function loginComplete() {
 export function toggle() {
   waiting++
   const { tracks, index, history, error, loading, position } = state()
-  if (!tracks.length || loading) return
+  if (!tracks[index] || loading) return
   enableAudio()
-  if (audio.error || !audio.getAttribute('src')) {
+  if (audio.ended && roomActive) {
+    seek(0)
+    if (target?.playing === false) report({ type: 'play' })
+  } else if (audio.error || !audio.getAttribute('src')) {
     const retry = target?.playing ? target : undefined
     void playCurrent(tracks, index, history, true, retry, retry?.position() ?? position)
     if (!retry) report({ type: 'play' })
@@ -313,8 +318,15 @@ export function toggle() {
 function resume() {
   const request = new AbortController()
   pending = request
-  void audio.play().catch(() => {
-    if (!request.signal.aborted) update({ loading: false, playing: false, error: '無法繼續播放，請重試。' })
+  void audio.play().catch((error) => {
+    if (pending !== request || request.signal.aborted) return
+    if (error.name === 'NotAllowedError') {
+      update({ loading: false, playing: false, error: '瀏覽器已暫停自動播放，請點播放繼續。' })
+      return
+    }
+    // A paused relay URL may have expired. Reload once at the current room position.
+    const { tracks, index, history, position } = state()
+    void playCurrent(tracks, index, history, true, target, target?.position() ?? position)
   })
 }
 
@@ -328,31 +340,49 @@ function pause() {
 }
 
 /** Stop outstanding room work without interrupting an already playing song on leave. */
-export function releaseRoomPlayback(empty = false) {
-  if (!target) return
+export function releaseRoomPlayback() {
+  roomActive = false
   target = undefined
   startPosition = undefined
   loginResume = false
-  if (empty || state().loading) pause()
+  if (state().loading) pause()
+  playbackSettings()
+  syncTransport()
 }
 
 /** Apply transport intent directly. A buffering element isn't paused even when the UI says it isn't playing. */
-export function followRoomTrack(track: Song, room: RoomTarget) {
-  const { tracks, index, history, loading, error } = state()
-  const knownMid = hasSongMid(track)
-  const matches = (item: Song) => !item.local && item.id === track.id && (!knownMid || item.mid === track.mid)
-  const current = tracks[index]
-  if (!current || !matches(current)) {
-    const found = tracks.findIndex(matches)
-    const queue = found < 0 ? tracks.concat(track) : tracks
-    void playCurrent(queue, found < 0 ? tracks.length : found, history, room.playing, room)
+export function followRoomTrack(tracks: Song[], index: number, room: RoomTarget) {
+  const player = state()
+  const { loading, error } = player
+  if (!roomActive) {
+    roomActive = true
+    feed?.controller.abort()
+    feed = undefined
+    waiting++
+    playbackSettings()
+  }
+  const current = player.tracks[player.index]
+  const track = tracks[index]
+  if (
+    !current ||
+    !track ||
+    current.local ||
+    current.id !== track.id ||
+    (hasSongMid(track) && current.mid !== track.mid)
+  ) {
+    if (current || track || tracks !== player.tracks) void playCurrent(tracks, index, [], room.playing, room)
     return
+  }
+  if (player.tracks !== tracks || player.index !== index) {
+    // Keep the active object stable while an ID-only metadata lookup is pending.
+    if (track !== current) tracks = tracks.with(index, current)
+    update({ tracks, index, history: [] })
   }
   const changed = target?.playing !== room.playing
   target = room
   if (!room.playing) {
     if (changed && !hasSongMid(current) && !loading) {
-      void playCurrent(tracks, index, history, false, room)
+      void playCurrent(tracks, index, [], false, room)
       return
     }
     if (!audio.paused || (loading && hasSongMid(current))) pause()
@@ -365,8 +395,9 @@ export function followRoomTrack(track: Song, room: RoomTarget) {
   } else if (!changed && error) {
     return
   } else if (error || audio.error || !audio.getAttribute('src')) {
-    void playCurrent(tracks, index, history, true, room)
+    void playCurrent(tracks, index, [], true, room)
   } else if (audio.paused) {
+    if (audio.ended && room.position() >= audio.duration - 1) return
     enableAudio()
     startPosition = room.position
     setPosition(room.position())
@@ -374,7 +405,11 @@ export function followRoomTrack(track: Song, room: RoomTarget) {
     resume()
   } else if (
     changed ||
-    (!audio.seeking && audio.readyState >= 3 && Math.abs(audio.currentTime - room.position()) > 2)
+    (!audio.seeking &&
+      audio.readyState >= 3 &&
+      audio.seekable.length &&
+      audio.seekable.end(audio.seekable.length - 1) >= room.position() &&
+      Math.abs(audio.currentTime - room.position()) > 0.8)
   ) {
     setPosition(room.position())
   }
@@ -418,31 +453,44 @@ export function volume(value: number) {
   localStorage.setItem('moff.volume', String(value))
 }
 export function cycle() {
+  if (roomActive) {
+    report({ type: 'mode', mode: state().mode === '單曲循環' ? '列表循環' : '單曲循環' })
+    return
+  }
   const mode = modes[(modes.indexOf(state().mode) + 1) % modes.length]
   update({ mode, notice: mode })
   localStorage.setItem('moff.mode', mode)
   report({ type: 'mode', mode })
 }
 export function setShuffle(shuffle: boolean) {
+  if (roomActive) {
+    if (shuffle !== state().shuffle) report({ type: 'mode', mode: shuffle ? '隨機播放' : '列表循環' })
+    return
+  }
   update({ shuffle, history: [] })
   localStorage.setItem('moff.shuffle', String(shuffle))
   localStorage.setItem('moff.mode', state().mode)
 }
 export function enqueue(track: Song, next: boolean) {
   const { tracks, index, history } = state()
-  if (!tracks.length) return void play([track], 0, [], false)
+  if (!tracks.length && !roomActive) return void play([track], 0, [], false)
+  const updated = tracks.toSpliced(next ? index + 1 : tracks.length, 0, track)
+  if (roomActive) return void report({ type: 'queue', tracks: updated, index: Math.max(0, index) })
   update({
-    tracks: tracks.toSpliced(next ? index + 1 : tracks.length, 0, track),
+    tracks: updated,
     history: next ? history.map((i) => (i > index ? i + 1 : i)) : history,
     notice: next ? '已排在下一首' : '已加入播放列表',
   })
 }
 export function move(position: number, direction: 1 | -1) {
-  update(moveAt(state(), position, direction))
+  const result = moveAt(state(), position, direction)
+  if (roomActive) return void report({ type: 'queue', tracks: result.tracks, index: result.index })
+  update(result)
 }
 export function remove(position: number) {
   const q = state()
   const result = removeAt(q, position)
+  if (roomActive) return void report({ type: 'queue', tracks: result.tracks, index: result.index })
   if (!result.tracks.length) void play([], -1)
   else if (position === q.index) {
     const autoplay = q.playing || q.loading
@@ -463,7 +511,7 @@ const loops = { None: '順序播放', Playlist: '列表循環', Track: '單曲�
 let stopped = false
 function syncTransport(extra: Record<string, unknown> = {}) {
   const { tracks, index, duration, position, playing, mode, shuffle, volume } = state()
-  const rate = usePreferences.getState().speed
+  const rate = audio.playbackRate
   const active = Boolean(tracks[index]) && !stopped && !audio.ended
   if ('mediaSession' in navigator) {
     const session = navigator.mediaSession
@@ -531,6 +579,7 @@ function command(name: string, value?: unknown) {
     case 'loopStatus':
       if (typeof value === 'string' && Object.hasOwn(loops, value)) {
         const mode = loops[value as keyof typeof loops]
+        if (roomActive) return void report({ type: 'mode', mode: mode === '單曲循環' ? mode : '列表循環' })
         update({ mode })
         localStorage.setItem('moff.mode', mode)
         report({ type: 'mode', mode })

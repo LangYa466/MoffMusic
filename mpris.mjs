@@ -58,14 +58,18 @@ export function startMpris({ send, raise, quit, directory }) {
     const { track, status, position, duration, volume, rate, shuffle, loop, seeked } = data
     if (track !== undefined) {
       removeArtwork()
-      trackId = track ? player.objectPath(`track/${createHash('sha256').update(track.id).digest('hex')}`) : undefined
+      const id = track?.id
+      trackId =
+        typeof id === 'string' && id
+          ? player.objectPath(`track/${createHash('sha256').update(id).digest('hex')}`)
+          : undefined
       let art = track?.art
       if (trackId && track.cover instanceof Uint8Array && track.cover.length <= 2_000_000) {
         artPath = join(directory, 'now-playing-' + trackId.split('/').at(-1) + '.png')
         writeFileSync(artPath, track.cover, { mode: 0o600 })
         art = pathToFileURL(artPath).href
       }
-      player.metadata = track
+      player.metadata = trackId
         ? {
             'mpris:trackid': trackId,
             'xesam:title': track.title,
@@ -75,7 +79,7 @@ export function startMpris({ send, raise, quit, directory }) {
             ...(art && { 'mpris:artUrl': art }),
           }
         : {}
-      player.canPlay = player.canPause = player.canGoNext = player.canGoPrevious = Boolean(track)
+      player.canPlay = player.canPause = player.canGoNext = player.canGoPrevious = Boolean(trackId)
     }
     const length = Math.round(duration * micros)
     if (trackId && end !== length && track === undefined)

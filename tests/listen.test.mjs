@@ -41,23 +41,10 @@ test('room state reads numeric IDs without prematurely resolving playback URLs',
   t.after(() => {
     delete globalThis.location
   })
-  const local = globalThis.fetch
-  const ids = []
-  globalThis.fetch = async (url) => {
-    const path = new URL(url).pathname
-    if (path.startsWith('/api/getSongInfo')) {
-      ids.push(path)
-      return Response.json({
-        response: {
-          songinfo: { data: { track_info: { mid: '001OyHbk2MSIi4', name: '十年', interval: 205, id: 4830342 } } },
-        },
-      })
-    }
-    if (path.startsWith('/api/listen/')) return Response.json({ code: 0, data: { songPlayingInfo: playingSongInfo() } })
-    return local(url)
-  }
-  t.after(() => {
-    globalThis.fetch = local
+  const lookups = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (!url.pathname.startsWith('/api/listen/')) lookups.push(url.pathname)
+    return Response.json({ code: 0, data: { songPlayingInfo: playingSongInfo() } })
   })
   await joinRoom('room-42')
   const state = useRoom.getState()
@@ -69,7 +56,7 @@ test('room state reads numeric IDs without prematurely resolving playback URLs',
   assert.ok(expectedPosition() >= 42.5 && expectedPosition() < 44)
   // queued songs map through the shared song() mapper
   assert.equal(roomQueue({ songList: [{ mid: 'abc', songname: '排隊歌', interval: 180 }] })[0]?.mid, 'abc')
-  assert.equal(ids.length, 0, 'mid lookup happens lazily at playback, not on room state')
+  assert.deepEqual(lookups, [], 'only the player should request catalog or stream data')
 })
 
 test('listen routes authenticate before proxying and require a room id', async (t) => {
@@ -170,7 +157,7 @@ test('joinRoom parses invite links, id/encuin pairs and bare ids', async (t) => 
   assert.equal(useRoom.getState().error.includes('無法從連結辨識房間 ID'), true)
 })
 
-test('room state converts millisecond offsets, anchors and heartbeat intervals', async (t) => {
+test('room state anchors millisecond offsets at receipt, independent of the original song start', async (t) => {
   globalThis.location = { origin: 'http://127.0.0.1:5999' }
   t.after(() => {
     delete globalThis.location
@@ -187,7 +174,7 @@ test('room state converts millisecond offsets, anchors and heartbeat intervals',
             playingSongInfo: { songID: 4830342, songType: 0, songDuration: 205000, title: '十年' },
             playStatus: 1,
             songOffset: 42500,
-            songStartTime: now,
+            songStartTime: now - 60000,
           },
           songList: [],
           heartBeatInterval: 5,
@@ -202,8 +189,8 @@ test('room state converts millisecond offsets, anchors and heartbeat intervals',
   await joinRoom('room-units')
   const state = useRoom.getState()
   assert.ok(Math.abs(state.offset - 42.5) < 0.01, 'millisecond songOffset converts to seconds')
-  assert.ok(Math.abs(state.anchorAt - now) < 2000, 'millisecond epoch songStartTime keeps its instant')
-  assert.equal(state.interval, 5000, 'heartBeatInterval in seconds converts to milliseconds')
+  assert.ok(state.anchorAt >= now)
+  assert.ok(expectedPosition() >= 42.5 && expectedPosition() < 43.5)
 })
 
 test('local playback actions report SongOper commands to the room', async (t) => {
@@ -248,7 +235,7 @@ test('local playback actions report SongOper commands to the room', async (t) =>
   reportAction({ type: 'mode', mode: '列表循環' })
   await settle()
   assert.equal(oper.at(-1).cmd, 6)
-  assert.equal(oper.at(-1).playMode, 1)
+  assert.equal(oper.at(-1).playMode, 0)
 })
 
 async function sealedCookie(directory, extra = {}) {
@@ -576,8 +563,7 @@ test('heartbeat songInfo payload updates playback, millisecond duration and memb
   assert.equal(state.playing?.name, '超主人公')
   assert.equal(state.playing?.duration, 180, 'songDuration milliseconds convert to seconds')
   assert.equal(state.playingFlag, false)
-  assert.equal(state.anchorAt, startTime)
-  assert.equal(state.interval, 5000, 'entryInfo heartBeatInterval seconds convert to milliseconds')
+  assert.equal(expectedPosition(), 0)
   assert.equal(state.members, 2)
   assert.equal(state.queue[0]?.id, 560790447)
   assert.equal(state.queue[0]?.name, '超主人公')
@@ -882,4 +868,195 @@ test('pause-only responses retain the current track and a partial room update ca
   assert.equal(useRoom.getState().playing.mid, 'playing')
   assert.equal(useRoom.getState().playingFlag, false)
   assert.equal(expectedPosition(), 17.5)
+})
+
+test('HTTP 200 SongOper distinguishes success from business conflicts across QQ status formats', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'moff-listen-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const server = await startServer({ port: 0, directory })
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const cookie = await sealedCookie(directory)
+  const local = globalThis.fetch
+  const replies = [
+    { code: 0, data: { retCode: 0, songPlayingInfo: playingSongInfo() } },
+    { code: 0, data: { retCode: '0', songPlayingInfo: playingSongInfo() } },
+    { code: 10003, data: {} },
+    { code: 0, data: { retCode: 10003 } },
+    { code: 0, data: { retCode: '10003' } },
+  ]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 0, req_0: replies.shift() }))
+  const operate = () =>
+    local(`http://127.0.0.1:${server.address().port}/api/listen/songOper`, {
+      method: 'POST',
+      headers: { 'X-Moff': '1', 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ showID: 'room', cmd: 2 }),
+    })
+  for (const retCode of [0, '0']) {
+    const response = await operate()
+    assert.equal(response.status, 200, `retCode=${JSON.stringify(retCode)}`)
+    assert.equal((await response.json()).data.songPlayingInfo.playStatus, 1)
+  }
+  for (const format of ['RPC code', 'numeric retCode', 'string retCode']) {
+    const response = await operate()
+    assert.equal(response.status, 409, format)
+    const failure = await response.json()
+    assert.equal(failure.code, 10003)
+    assert.match(failure.message, /未接受/)
+    assert.doesNotMatch(failure.message, /HTTP 200/)
+  }
+})
+
+test('a minute paused at 0:58 resumes at 0:58 and fresh samples do not double count playback', async (t) => {
+  const start = 1797945981000
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  let status = 0
+  let version = 5
+  let offset = 58000
+  roomApi(t, (action, body) => {
+    if (action === 'songOper') {
+      status = body.cmd === 2 ? 1 : 0
+      version++
+    }
+    return {
+      songList: [{ songID: 4830342, title: '十年', songDuration: 205000 }],
+      songInfo: {
+        ...playingSongInfo(),
+        songStartTime: start,
+        songOffset: offset,
+        playStatus: status,
+        songPlayVersion: version,
+      },
+    }
+  })
+  await joinRoom('clock')
+  await settle()
+  t.mock.timers.tick(60000)
+  assert.equal(expectedPosition(), 58)
+  reportAction({ type: 'play' }, 58)
+  await settle()
+  assert.equal(expectedPosition(), 58)
+  t.mock.timers.tick(1200)
+  offset = 59200
+  await refreshRoom()
+  assert.equal(expectedPosition(), 59.2)
+  reportAction({ type: 'pause' }, 59.2)
+  await settle()
+  status = 1
+  offset = 119200
+  version--
+  await refreshRoom()
+  assert.equal(useRoom.getState().playingFlag, false)
+  assert.equal(expectedPosition(), 59.2)
+  assert.equal(useRoom.getState().playing.duration, 205)
+})
+
+test('a guest loads the shared playlist, selects an indexed occurrence and recovers a concurrent advance', async (t) => {
+  const commands = []
+  let active = 0
+  const titles = ['First', 'Second', 'First']
+  const ids = [101, 102, 101]
+  const info = () => playingSongInfo({ songID: ids[active], songIndex: active, title: titles[active], songType: 1 })
+  roomApi(t, (action, body) => {
+    if (action === 'entry') return { entryInfo: { heartBeatInterval: 30 } }
+    if (action === 'heartbeat') return { songInfo: info(), mediaVersion: 8, users: [{ nick: 'Host' }] }
+    commands.push(body)
+    if (body.cmd === 0)
+      return {
+        roomMediaInfo: {
+          songPlayingInfo: info(),
+          playMode: 2,
+          songRandomIndex: [0, 2, 1],
+          mediaVersion: 8,
+          songList: ids.map((songID, songIndex) => ({ songID, songIndex, songType: 1, title: titles[songIndex] })),
+        },
+      }
+    active = 2
+    return Response.json({ code: 10003, message: 'conflict' }, { status: 409 })
+  })
+  await joinRoom('guest')
+  await settle()
+  const room = useRoom.getState()
+  assert.deepEqual(
+    room.queue.map((s) => s.id),
+    ids,
+  )
+  assert.equal(room.playMode, '隨機播放')
+  assert.deepEqual(room.randomOrder, [0, 2, 1])
+  reportAction({ type: 'song', song: room.queue[2], index: 2 })
+  await settle()
+  assert.deepEqual(
+    commands.map((op) => op.cmd),
+    [0, 4, 0],
+  )
+  assert.deepEqual(commands[1].songPlaying, { songID: 101, songType: 0, songIndex: 2 })
+  assert.equal(useRoom.getState().queueIndex, 2)
+  assert.equal(useRoom.getState().members, 1)
+  assert.equal(useRoom.getState().joined, true)
+})
+
+test('catalog selections append to the versioned room list instead of selecting a nonexistent row', async (t) => {
+  const commands = []
+  roomApi(t, (action, body) => {
+    if (action === 'entry')
+      return { songInfo: playingSongInfo(), mediaVersion: 21, songList: [{ songID: 4830342, title: '十年' }] }
+    if (action === 'songOper') {
+      commands.push(body)
+      return { songList: body.songList, mediaVersion: 22, songPlayingInfo: playingSongInfo(body.songPlaying) }
+    }
+  })
+  await joinRoom('songs')
+  await settle()
+  reportAction({ type: 'song', song: song({ id: 7, mid: 'next', name: 'New' }) })
+  await settle()
+  assert.deepEqual(
+    commands.map((item) => item.cmd),
+    [1],
+  )
+  assert.equal(commands[0].mediaVersion, 21)
+  assert.deepEqual(
+    commands[0].songList.map((item) => item.songID),
+    [4830342, 7],
+  )
+  assert.equal(useRoom.getState().mediaVersion, 22)
+  assert.equal(useRoom.getState().queue[1].mid, 'next')
+})
+
+test('a stale selection is corrected once by ID after a reorder and resumes if QQ selected it paused', async (t) => {
+  const commands = []
+  const first = { songID: 4830342, title: '十年' }
+  const second = { songID: 9, title: 'Other' }
+  const reordered = [second, first]
+  roomApi(t, (action, body) => {
+    if (action === 'entry') return { songList: [first, second], mediaVersion: 1, songInfo: playingSongInfo() }
+    if (action !== 'songOper') return {}
+    commands.push(body)
+    if (body.cmd === 0) return { songList: reordered, mediaVersion: 2, songPlayingInfo: playingSongInfo(first) }
+    if (body.cmd === 4 && body.songPlaying.songIndex === 1) return Response.json({ code: 10003 }, { status: 409 })
+    return { songPlayingInfo: { ...playingSongInfo(second), playStatus: body.cmd === 2 ? 1 : 0, songOffset: 0 } }
+  })
+  await joinRoom('reorder')
+  await settle()
+  reportAction({ type: 'song', song: useRoom.getState().queue[1], index: 1 })
+  await settle()
+  assert.deepEqual(
+    commands.map((item) => item.cmd),
+    [4, 0, 4, 2],
+  )
+  assert.equal(commands[2].songPlaying.songIndex, 0)
+  assert.equal(useRoom.getState().playing.id, 9)
+  assert.equal(useRoom.getState().playingFlag, true)
+  assert.equal(useRoom.getState().queueIndex, 0)
+})
+
+test('room closure clears polling and membership without logging out', async (t) => {
+  roomApi(t, (action) =>
+    action === 'entry' ? { songInfo: playingSongInfo() } : Response.json({ code: 11001 }, { status: 410 }),
+  )
+  await joinRoom('closed')
+  await settle()
+  const state = useRoom.getState()
+  assert.equal(state.joined, false)
+  assert.equal(state.syncing, false)
+  assert.equal(state.needsLogin, false)
+  assert.match(state.error, /已結束/)
 })

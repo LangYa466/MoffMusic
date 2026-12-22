@@ -120,6 +120,13 @@ export class LoginRequired extends Error {
     super('請登入 QQ 音樂，或重新掃碼更新登入狀態。')
   }
 }
+export class RoomRequestError extends Error {
+  readonly code: number
+  constructor(code: number, message: string) {
+    super(message)
+    this.code = code
+  }
+}
 class NoContent extends Error {}
 export function favoriteRequest({ id, mid, local }: Song, liked: boolean) {
   if (local || !Number.isSafeInteger(id) || id <= 0 || typeof mid !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(mid)) {
@@ -154,7 +161,7 @@ export async function api(
   }
   if (path.startsWith('/listen/') && !response.ok) {
     const failure = await response.json().catch(() => null)
-    if (typeof failure?.message === 'string' && failure.message) throw new Error(failure.message)
+    throw new RoomRequestError(failure?.code ?? response.status, failure?.message || '一起聽要求失敗，請稍後重試。')
   }
   if (!response.ok) throw new Error(`QQ 音樂無法完成要求（${response.status}），請稍後重試。`)
   return response.json()

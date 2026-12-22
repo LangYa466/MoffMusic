@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+contextBridge.exposeInMainWorld('roomActive', (active) => ipcRenderer.send('room:active', active))
+
 if (process.platform === 'linux' && process.argv.includes('--moff-mpris')) {
   contextBridge.exposeInMainWorld('linuxPlayer', {
     publish: (state) => ipcRenderer.send('media:state', state),

@@ -17,7 +17,7 @@ test('legacy and nested metadata retain usable links and media identifiers', () 
   assert.deepEqual([list.id, list.name, list.cover], ['42', 'List', 'https://example.com/list'])
 })
 
-test('catalog pages follow upstream cursors even when entries are skipped', async (t) => {
+async function catalogServer(t) {
   const directory = mkdtempSync(join(tmpdir(), 'moff-catalog-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const server = await startServer({ port: 0, directory })
@@ -27,6 +27,31 @@ test('catalog pages follow upstream cursors even when entries are skipped', asyn
   t.after(() => {
     delete globalThis.location
   })
+  return origin
+}
+
+test('room IDs resolve the exact recording and media file without a placeholder MID', async (t) => {
+  const origin = await catalogServer(t)
+  const local = globalThis.fetch
+  const track = { id: 98149, mid: '00433DrP4D7ijF', title: 'You Raise Me Up', file: { media_mid: '000qY2Hj2grUjV' } }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const { param } = JSON.parse(init.body).req_0
+    if ('song_mid' in param) return Response.json({ code: 0, req_0: { code: 404, data: {} } })
+    const track_info = param.song_id === 98150 ? { id: 0, mid: '' } : track
+    return Response.json({ code: 0, req_0: { code: 0, data: { track_info } } })
+  })
+  const resolved = song(await api('/catalog/song/98149'))
+  assert.equal(resolved.mid, track.mid)
+  assert.equal(resolved.mediaMid, track.file.media_mid)
+  const lookup = (id) => local(`${origin}/api/catalog/song/${id}`, { headers: { 'X-Moff': '1' } })
+  assert.equal((await lookup('invalid')).status, 400)
+  assert.equal((await lookup(98150)).status, 422)
+  assert.equal((await lookup(98151)).status, 502, 'never play a different recording')
+})
+
+test('catalog pages follow upstream cursors even when entries are skipped', async (t) => {
+  const origin = await catalogServer(t)
   const local = globalThis.fetch
   const signal = AbortSignal.timeout(5000)
   const track = { mid: 'abc', name: 'Song' }

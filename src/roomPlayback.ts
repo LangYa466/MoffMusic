@@ -1,90 +1,172 @@
-import { canShare, expectedPosition, reportAction, useRoom, type RoomState } from './listen.ts'
+import { canShare, expectedPosition, refreshRoom, reportAction, useRoom, type RoomState } from './listen.ts'
 import { followRoomTrack, hasSongMid, releaseRoomPlayback, usePlayer, watchRoom } from './player.ts'
-import { step, type Mode } from './queue.ts'
+import type { Mode } from './queue.ts'
+
+declare global {
+  interface Window {
+    roomActive?: (active: boolean) => void
+  }
+}
 
 const following = (room: RoomState) => room.joined && room.syncing && !room.pending
-let localMode: Mode | undefined
-let roomMode: Mode | '' = ''
+let localSettings: { mode: Mode; shuffle: boolean } | undefined
+let endTimer: number | undefined
+let endVersion: number | undefined
 
-watchRoom(
-  (action, position) => {
-    const room = useRoom.getState()
-    if (!following(room)) return
-    const player = usePlayer.getState()
-    const track = action.type === 'song' ? action.song : player.tracks[player.index]
-    if (action.type === 'mode') localMode = undefined
-    if (!canShare(track)) return
-    if (action.type === 'play' && room.playing?.id !== track.id) {
-      reportAction({ type: 'song', song: track }, 0)
-    } else if (action.type === 'song' || action.type === 'mode' || room.playing?.id === track.id) {
-      reportAction(action, position)
-    }
-  },
-  (direction, ended) => {
-    const room = useRoom.getState()
-    const player = usePlayer.getState()
-    const current = player.tracks[player.index]
-    if (!following(room) || !current || current.local || !room.playing || room.queue.length < 2) return false
-    const id = room.playing.id
-    if (current.id !== id && !room.queue.some((track) => track.id === current.id)) return false
-    const index =
-      room.queue[room.queueIndex]?.id === id ? room.queueIndex : room.queue.findIndex((track) => track.id === id)
-    if (index < 0) return false
-    const { mode, shuffle } = player
-    const next = step({ mode, shuffle, tracks: room.queue, index, history: [] }, direction, ended)
-    if (!next) {
-      usePlayer.setState({ playing: false })
-      reportAction({ type: 'pause' }, player.duration)
-      return true
-    }
-    if (next.index === index || !canShare(room.queue[next.index])) return false
-    reportAction({ type: 'song', song: room.queue[next.index], index: next.index }, 0)
+function cancelAdvance() {
+  clearTimeout(endTimer)
+  endTimer = undefined
+}
+
+function advance(room: RoomState, direction: 1 | -1, ended: boolean) {
+  const { queue, queueIndex, playMode, randomOrder } = room
+  if (!room.playing || queueIndex < 0 || !queue.length) return
+  if (queue.length === 1 || (ended && playMode === '單曲循環')) {
+    reportAction({ type: 'seek', position: 0 })
+    if (!room.playingFlag) reportAction({ type: 'play' })
+    return
+  }
+  const order = playMode === '隨機播放' && randomOrder.length === queue.length ? randomOrder : null
+  const cursor = order ? order.indexOf(queueIndex) : queueIndex
+  const next = (cursor + direction + queue.length) % queue.length
+  const index = order ? order[next] : next
+  reportAction({ type: 'song', song: queue[index], index })
+}
+
+function skipRoom(direction: 1 | -1, ended: boolean) {
+  const room = useRoom.getState()
+  if (!following(room)) return false
+  if (ended && endTimer !== undefined) return true
+  cancelAdvance()
+  if (ended) endVersion = room.playVersion
+  const known = room.queueIndex >= 0 && room.queue.length > 0
+  if (known && (!ended || room.owner)) {
+    advance(room, direction, ended)
     return true
-  },
-)
+  }
+  // Let the host advance first. If it did not, select the next item from a fresh snapshot.
+  const timer = window.setTimeout(
+    async () => {
+      await refreshRoom(true)
+      if (timer !== endTimer) return
+      endTimer = undefined
+      const latest = useRoom.getState()
+      if (
+        !following(latest) ||
+        latest.session !== room.session ||
+        latest.playing?.id !== room.playing?.id ||
+        (latest.queueIndex !== room.queueIndex && known) ||
+        latest.playVersion !== room.playVersion
+      )
+        return
+      if (
+        ended &&
+        (!latest.playingFlag ||
+          (usePlayer.getState().playing && expectedPosition() < (latest.playing?.duration || Infinity) - 0.5))
+      )
+        return
+      advance(latest, direction, ended)
+    },
+    ended && !room.owner ? 1200 : 0,
+  )
+  endTimer = timer
+  return true
+}
 
-// Enrich only missing metadata, never replace a newer heartbeat's song or transport fields.
+watchRoom((action, position) => {
+  const room = useRoom.getState()
+  if (!following(room)) return false
+  cancelAdvance()
+  if (action.type === 'song' && !canShare(action.song)) {
+    usePlayer.setState({ notice: '一起聽只能播放 QQ 音樂的歌曲。請先離開房間再播放本機音樂。' })
+  } else {
+    reportAction(action, position)
+  }
+  return true
+}, skipRoom)
+
+// Keep resolved metadata in both views without echoing it as a transport change.
 usePlayer.subscribe((player, previous) => {
   if (player.tracks === previous.tracks) return
   const track = player.tracks[player.index]
   const unresolved = previous.tracks[previous.index]
   if (!track || track.local || unresolved?.id !== track.id || hasSongMid(unresolved) || !hasSongMid(track)) return
   const room = useRoom.getState()
-  const playing = room.playing
+  const { playing, queue, queueIndex } = room
   if (!following(room) || !playing || hasSongMid(playing) || playing.id !== track.id) return
+  const resolved = {
+    ...track,
+    songType: playing.songType,
+    name: playing.name || track.name,
+    duration: playing.duration || track.duration,
+  }
   useRoom.setState({
-    playing: {
-      ...playing,
-      mid: track.mid,
-      mediaMid: playing.mediaMid || track.mediaMid,
-      name: playing.name || track.name,
-      duration: playing.duration || track.duration,
-      artists: playing.artists.length ? playing.artists : track.artists,
-      album: playing.album.mid ? playing.album : track.album,
-      subtitle: playing.subtitle || track.subtitle,
-      published: playing.published || track.published,
-    },
+    playing: resolved,
+    ...(queue[queueIndex]?.id === track.id && { queue: queue.with(queueIndex, resolved) }),
   })
 })
 
 useRoom.subscribe((room, previous) => {
+  if (room.joined !== previous.joined) window.roomActive?.(room.joined)
   const active = following(room)
   const newSession = room.session !== previous.session
   if (!active || newSession) {
     if (following(previous)) {
+      cancelAdvance()
+      endVersion = undefined
       releaseRoomPlayback()
-      if (localMode) usePlayer.setState({ mode: localMode })
-      localMode = undefined
-      roomMode = ''
+      if (localSettings) usePlayer.setState(localSettings)
+      localSettings = undefined
     }
     if (!active) return
   }
-  if (!newSession && following(previous) && room.revision === previous.revision) return
-  if (room.playMode && room.playMode !== roomMode) {
-    roomMode = room.playMode
-    localMode ??= usePlayer.getState().mode
-    usePlayer.setState({ mode: roomMode })
+  const entering = newSession || !following(previous)
+  if (!entering && room.revision === previous.revision) return
+  const player = usePlayer.getState()
+  if (entering) localSettings = { mode: player.mode, shuffle: player.shuffle }
+  if (entering || room.playMode !== previous.playMode) {
+    usePlayer.setState({
+      mode: room.playMode === '單曲循環' ? '單曲循環' : '列表循環',
+      shuffle: room.playMode === '隨機播放',
+    })
   }
-  if (room.playing) followRoomTrack(room.playing, { playing: room.playingFlag, position: expectedPosition })
-  else releaseRoomPlayback(true)
+  const { queue, playing } = room
+  if (playing?.id !== previous.playing?.id || !room.playingFlag || room.offset < (playing?.duration || Infinity) - 1) {
+    cancelAdvance()
+    endVersion = undefined
+  }
+  let index = room.queueIndex
+  let tracks = player.tracks
+  if (
+    entering ||
+    queue !== previous.queue ||
+    playing?.id !== previous.playing?.id ||
+    playing?.mid !== previous.playing?.mid
+  ) {
+    tracks = queue
+    if (playing && index < 0) {
+      index = queue.length
+      tracks = [...queue, playing]
+    } else if (playing && (!queue[index].name || (!hasSongMid(queue[index]) && hasSongMid(playing)))) {
+      tracks = queue.with(index, playing)
+    }
+  } else if (playing && index < 0) index = player.index
+  // Some streams cannot seek to the final frame and never fire an ended event.
+  if (
+    room.playingFlag &&
+    playing?.duration &&
+    room.offset >= playing.duration &&
+    room.queueIndex >= 0 &&
+    endVersion !== room.playVersion
+  ) {
+    queueMicrotask(() => {
+      if (room === useRoom.getState() && endVersion !== room.playVersion) skipRoom(1, true)
+    })
+  }
+  followRoomTrack(tracks, index, { playing: room.playingFlag, position: expectedPosition })
+})
+
+window.addEventListener('online', () => void refreshRoom(true))
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refreshRoom(true)
 })

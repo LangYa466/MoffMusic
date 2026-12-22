@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
-// The pinned SDK has no public routes for these MusicU collections.
+// The pinned SDK lacks public routes for these collections and ID-only song lookups.
 const require = createRequire(import.meta.url)
 const root = dirname(require.resolve('@yakult-green-tea/qq-music-api/package.json'))
 const { createSessionMusicuClient } = require(join(root, 'dist/src/services/recommend/sessionMusicu.js'))
@@ -11,6 +11,13 @@ const { QqApiError } = require(join(root, 'dist/src/protocol/errors.js'))
 const albumPageSize = 12
 
 function request(kind, id, offset) {
+  if (kind === 'song')
+    return {
+      module: 'music.pf_song_detail_svr',
+      method: 'get_song_detail_yqq',
+      // QQ prioritizes song_mid over song_id, even for a placeholder MID.
+      param: { song_type: 0, song_id: Number(id) },
+    }
   if (kind === 'artist-albums')
     return {
       module: 'music.musichallAlbum.AlbumListServer',
@@ -42,9 +49,10 @@ function request(kind, id, offset) {
 export async function catalogPage(req, res) {
   const { kind, id } = req.params
   const offset = Number(req.query.offset ?? 0)
-  const validId = kind === 'playlist' ? /^[1-9]\d{0,14}$/.test(id) : /^[A-Za-z0-9]{1,64}$/.test(id)
+  const numeric = kind === 'playlist' || kind === 'song'
+  const validId = numeric ? /^[1-9]\d{0,14}$/.test(id) : /^[A-Za-z0-9]{1,64}$/.test(id)
   if (
-    !['album', 'playlist', 'artist-albums'].includes(kind) ||
+    !['album', 'playlist', 'artist-albums', 'song'].includes(kind) ||
     !validId ||
     !Number.isSafeInteger(offset) ||
     offset < 0
@@ -61,6 +69,12 @@ export async function catalogPage(req, res) {
         return value
       },
     })
+    if (kind === 'song') {
+      const track = data.track_info
+      if (!track?.mid) throw new QqApiError('not-found')
+      if (Number(track.id) !== Number(id)) throw new QqApiError('invalid-response')
+      return res.json({ track })
+    }
     const albums = kind === 'artist-albums'
     let items = albums ? (data.albumList ?? data.album_list) : (data.songlist ?? data.songList ?? data.song_list)
     if (!Array.isArray(items)) throw new QqApiError('invalid-response')

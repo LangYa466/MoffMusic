@@ -1,8 +1,10 @@
 import { create } from 'zustand'
 import { isInviteUrl } from '../listen-links.mjs'
-import { api, LoginRequired, song, type Song } from './catalog.ts'
+import { api, LoginRequired, RoomRequestError, song, type Song } from './catalog.ts'
 import { parseRoomInput } from './listen-links.ts'
-import { modes, type Mode } from './queue.ts'
+
+const roomModes = ['列表循環', '單曲循環', '隨機播放'] as const
+type RoomSong = Song & { songType?: number }
 
 export type RoomState = {
   room: string | null
@@ -17,20 +19,24 @@ export type RoomState = {
   draft: string
   members: number
   names: string[]
-  playing: Song | null
+  playing: RoomSong | null
   /** Playback position in seconds at anchorAt, a Unix timestamp in milliseconds. */
   offset: number
   anchorAt: number
   playingFlag: boolean
-  playMode: Mode | ''
-  queue: Song[]
+  playMode: (typeof roomModes)[number] | ''
+  playVersion: number
+  mediaVersion: number
+  randomOrder: number[]
+  queue: RoomSong[]
   queueIndex: number
-  interval: number
   invite: string
   inviterUin: string
 }
 
-const DEFAULT_INTERVAL = 3000
+const DEFAULT_INTERVAL = 1000
+const QUEUE_REFRESH = 2000
+const MAX_BACKOFF = 15000
 const MAX_QUEUE = 1000
 const initial: RoomState = {
   room: null,
@@ -50,9 +56,11 @@ const initial: RoomState = {
   anchorAt: 0,
   playingFlag: false,
   playMode: '',
+  playVersion: -1,
+  mediaVersion: -1,
+  randomOrder: [],
   queue: [],
   queueIndex: -1,
-  interval: DEFAULT_INTERVAL,
   invite: '',
   inviterUin: '',
 }
@@ -60,35 +68,51 @@ export const useRoom = create<RoomState>(() => initial)
 const { getState: roomState, setState: setRoom } = useRoom
 
 type PlayingInfo = {
-  playingSongInfo?: { songID?: number; songIndex?: number; songDuration?: number; title?: string; mid?: string }
+  playingSongInfo?: {
+    songID?: number
+    songType?: number
+    songIndex?: number
+    songDuration?: number
+    title?: string
+    mid?: string
+    songMid?: string
+  }
   playStatus?: number
   songOffset?: number
-  songStartTime?: number
+  songPlayVersion?: number
 }
 type RoomData = {
   songPlayingInfo?: PlayingInfo
   songInfo?: PlayingInfo
+  roomMediaInfo?: RoomData
   songList?: unknown[]
+  songRandomIndex?: number[]
+  mediaVersion?: number
   playMode?: number
-  heartBeatInterval?: number
   users?: { nick?: string; encryptUin?: string }[]
-  roomInfo?: { showID?: string; showid?: string }
+  roomInfo?: { showID?: string; showid?: string; closeTime?: number }
   entryInfo?: RoomData
   showID?: string
   showid?: string
 }
 
+type Selection = { songID: number; songType: number; songIndex?: number }
 type Operation = {
   cmd: number
   seekTime?: number
   playMode?: number
-  songPlaying?: { songID: number; songType: number }
+  songPlaying?: Selection
+  songList?: Selection[]
+  mediaVersion?: number
 }
 let timer: number | undefined
 let pendingInvite: Promise<string> | undefined
 let operations: Operation[] = []
 let writes = 0
 let reading = false
+let lastMediaAt = 0
+let failures = 0
+let mediaRetryAt = 0
 
 // Invalidate all work, including responses from a previous visit to the same room.
 export function resetRoom() {
@@ -97,16 +121,26 @@ export function resetRoom() {
   operations = []
   reading = false
   writes = 0
+  lastMediaAt = 0
+  failures = 0
+  mediaRetryAt = 0
   setRoom({ ...initial, session: roomState().session + 1 })
 }
 
 async function call(action: string, param: object): Promise<RoomData> {
   const result = await api(`/listen/${action}`, {}, param)
-  if (result.code !== 0) throw new Error(result.message || '一起聽要求失敗，請稍後重試。')
-  return result.data ?? {}
+  if (result.code !== 0) throw new RoomRequestError(result.code, result.message || '一起聽要求失敗，請稍後重試。')
+  const data = result.data ?? {}
+  const source = data.entryInfo ? { ...data, ...data.entryInfo } : data
+  return source.roomMediaInfo ? { ...source, ...source.roomMediaInfo } : source
 }
 
 function failed(error: unknown, fallback: string) {
+  if (error instanceof RoomRequestError && [11000, 11001, 410].includes(error.code)) {
+    resetRoom()
+    setRoom({ error: '一起聽已結束或你已離開房間。' })
+    return
+  }
   if (error instanceof LoginRequired) {
     const { joined: expired, draft } = roomState()
     resetRoom()
@@ -127,34 +161,27 @@ function msSeconds(value: number | undefined): number {
   return value / 1000
 }
 
-// Some versions send Unix seconds instead of milliseconds.
-function epochMs(value: number | undefined): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
-  return value > 1e11 ? value : value * 1000
-}
-
-function intervalOf(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return DEFAULT_INTERVAL
-  // Polling is the only source of remote actions without WNS push.
-  const ms = value < 1000 ? value * 1000 : value
-  return Math.min(15000, Math.max(2000, ms))
-}
-
 export function canShare(track: Song | undefined): boolean {
   return !!track && !track.local && Number.isSafeInteger(track.id) && track.id > 0
 }
 
-export function roomQueue(data: RoomData): Song[] {
-  const tracks: Song[] = []
+export function roomQueue(data: RoomData): RoomSong[] {
+  const tracks: RoomSong[] = []
   if (!Array.isArray(data.songList)) return tracks
   for (const entry of data.songList) {
     if (!entry || typeof entry !== 'object') continue
     const raw = entry as Record<string, unknown>
-    const track =
+    const track: RoomSong =
       raw.songID === undefined
         ? song(raw)
-        : song({ ...raw, id: raw.songID, interval: msSeconds(Number(raw.songDuration)) })
-    if ((track.mid || canShare(track)) && track.name) tracks.push(track)
+        : song({
+            ...raw,
+            id: raw.songID,
+            interval: msSeconds(Number(raw.songDuration)),
+            title: raw.title || raw.songTitle,
+          })
+    if (typeof raw.songType === 'number') track.songType = raw.songType
+    if (canShare(track) || (track.mid && track.name)) tracks.push(track)
   }
   return tracks
 }
@@ -171,39 +198,82 @@ function updateRoom(patch: Partial<RoomState>) {
   setRoom(patch)
 }
 
-function applyRoom(data: RoomData, acknowledged = false) {
-  const source = data.entryInfo ? { ...data, ...data.entryInfo } : data
+function applyRoom(source: RoomData, acknowledged = false, full = false) {
+  const closed = Number(source.roomInfo?.closeTime)
+  if (closed > 0 && (closed < 1e11 ? closed * 1000 : closed) <= Date.now()) {
+    resetRoom()
+    setRoom({ error: '一起聽已結束。' })
+    return
+  }
   const state = roomState()
   const patch: Partial<RoomState> = { error: '' }
-  const info = source.songPlayingInfo ?? source.songInfo
-  if (Array.isArray(source.songList)) {
+  const now = Date.now()
+  const mediaVersion = Number(source.mediaVersion)
+  const freshList = !Number.isFinite(mediaVersion) || mediaVersion >= state.mediaVersion
+  const sample = source.songPlayingInfo ?? source.songInfo
+  const version = Number(sample?.songPlayVersion)
+  const info = version < state.playVersion ? undefined : sample
+  if (info && Number.isFinite(version)) patch.playVersion = version
+  if (
+    freshList &&
+    Array.isArray(source.songList) &&
+    (full || source.songList.length || info?.playingSongInfo?.songID === 0)
+  ) {
+    lastMediaAt = now
+    if (Number.isFinite(mediaVersion)) patch.mediaVersion = mediaVersion
     const tracks = roomQueue(source)
-    if (
-      tracks.length !== state.queue.length ||
-      tracks.some((item, index) => {
-        const previous = state.queue[index]
-        return (
-          item.id !== previous.id ||
-          item.name !== previous.name ||
-          item.duration !== previous.duration ||
-          (item.mid && item.mid !== previous.mid)
-        )
-      })
-    )
-      patch.queue = tracks
+    let changed = tracks.length !== state.queue.length
+    for (const [index, item] of tracks.entries()) {
+      const old = state.queue[index]
+      if (!old || old.id !== item.id) {
+        changed = true
+        continue
+      }
+      item.name ||= old.name
+      item.duration ||= old.duration
+      item.songType ??= old.songType
+      if (old.mid && !item.mid)
+        Object.assign(item, { mid: old.mid, mediaMid: old.mediaMid, artists: old.artists, album: old.album })
+      if (
+        item.name !== old.name ||
+        item.duration !== old.duration ||
+        item.mid !== old.mid ||
+        item.songType !== old.songType
+      )
+        changed = true
+    }
+    if (changed) patch.queue = tracks
   }
   const queue = patch.queue ?? state.queue
+  if (freshList && Array.isArray(source.songRandomIndex)) {
+    const order = source.songRandomIndex
+    if (
+      patch.queue ||
+      order.length !== state.randomOrder.length ||
+      order.some((value, i) => value !== state.randomOrder[i])
+    ) {
+      patch.randomOrder =
+        order.length === queue.length &&
+        new Set(order).size === queue.length &&
+        order.every((i) => Number.isInteger(i) && i >= 0 && i < queue.length)
+          ? order
+          : []
+    }
+  } else if (patch.queue) patch.randomOrder = []
   if (info && 'playingSongInfo' in info) {
     const playing = info.playingSongInfo
     const id = Number(playing?.songID)
-    const previous = state.playing?.id === id ? state.playing : queue.find((item) => item.id === id)
+    const index = playing?.songIndex ?? state.queueIndex
+    const listed = queue[index]?.id === id ? queue[index] : queue.find((item) => item.id === id)
+    const previous = state.playing?.id === id ? state.playing : listed
     const track = song({ id, title: playing?.title, interval: msSeconds(playing?.songDuration) })
     patch.playing = canShare(track)
       ? {
           ...(previous ?? track),
-          name: track.name || previous?.name || '',
-          duration: track.duration || previous?.duration || 0,
-          mid: playing?.mid || previous?.mid || '',
+          name: track.name || previous?.name || listed?.name || '',
+          duration: track.duration || previous?.duration || listed?.duration || 0,
+          mid: playing?.mid || playing?.songMid || previous?.mid || listed?.mid || '',
+          songType: playing?.songType ?? listed?.songType ?? previous?.songType,
         }
       : null
   }
@@ -214,20 +284,35 @@ function applyRoom(data: RoomData, acknowledged = false) {
   }
   if (info) {
     const sameSong = !('playing' in patch) || patch.playing?.id === state.playing?.id
-    patch.offset = sameSong && info.songOffset === undefined ? expectedPosition() : msSeconds(info.songOffset)
-    patch.anchorAt = (info.songOffset !== undefined && epochMs(info.songStartTime)) || Date.now()
     patch.playingFlag =
       !!('playing' in patch ? patch.playing : state.playing) &&
-      (info.playStatus === undefined ? sameSong && state.playingFlag : info.playStatus === 1)
+      (info.playStatus === undefined ? sameSong && state.playingFlag : Number(info.playStatus) === 1)
+    // songOffset already includes elapsed playback. songStartTime is not the sample timestamp.
+    patch.offset = sameSong && info.songOffset === undefined ? expectedPosition() : msSeconds(Number(info.songOffset))
+    const repeated =
+      sameSong &&
+      patch.playingFlag &&
+      state.playingFlag &&
+      patch.offset === state.offset &&
+      !acknowledged &&
+      !(version > state.playVersion)
+    patch.anchorAt = repeated ? state.anchorAt : now
   }
-  if (source.playMode !== undefined && modes[source.playMode]) patch.playMode = modes[source.playMode]
-  if (info || acknowledged || patch.playMode) patch.revision = state.revision + 1
-  if (source.heartBeatInterval !== undefined) patch.interval = intervalOf(source.heartBeatInterval)
+  if (freshList && source.playMode !== undefined && roomModes[source.playMode])
+    patch.playMode = roomModes[source.playMode]
+  if (info || acknowledged || patch.playMode || patch.queue || patch.randomOrder) patch.revision = state.revision + 1
   if (Array.isArray(source.users)) {
     patch.members = source.users.length
     patch.names = source.users.flatMap((user) => (typeof user?.nick === 'string' && user.nick ? [user.nick] : []))
     const uin = source.users[0]?.encryptUin
     patch.inviterUin = typeof uin === 'string' ? uin : ''
+  }
+  if (full && freshList && !sample && !queue.length && Array.isArray(source.songList)) {
+    patch.playing = null
+    patch.playingFlag = false
+    patch.offset = 0
+    patch.queueIndex = -1
+    patch.revision = state.revision + 1
   }
   updateRoom(patch)
 }
@@ -261,6 +346,7 @@ export type CreateRoomOptions = {
   position?: number
   playing?: boolean
   mode?: string
+  shuffle?: boolean
 }
 
 export async function createRoom(options: CreateRoomOptions): Promise<boolean> {
@@ -285,7 +371,7 @@ export async function createRoom(options: CreateRoomOptions): Promise<boolean> {
   const queue = start ? tracks.slice(start) : tracks
   index -= start
   const position = Number.isFinite(options.position) ? Math.max(0, options.position ?? 0) : 0
-  const playMode = modes.findIndex((mode) => mode === options.mode)
+  const playMode = options.shuffle ? 2 : options.mode === '單曲循環' ? 1 : 0
   const playing = options.playing !== false
   const session = roomState().session + 1
   setRoom({ session, pending: 'create', error: '', needsLogin: false })
@@ -297,10 +383,10 @@ export async function createRoom(options: CreateRoomOptions): Promise<boolean> {
         songType: 0,
         songIndex: index,
         songTitle: current.name,
-        songDuration: current.duration || 0,
+        songDuration: Math.round((current.duration || 0) * 1000),
         songOffset: Math.round(position * 1000),
         playStatus: playing ? 1 : 0,
-        playMode: playMode < 0 ? 1 : playMode,
+        playMode,
       },
       users: [],
       fromTag: 0,
@@ -314,12 +400,14 @@ export async function createRoom(options: CreateRoomOptions): Promise<boolean> {
       owner: true,
       playing: current,
       playingFlag: playing,
+      playMode: roomModes[playMode],
       offset: position,
       anchorAt: Date.now(),
       queue,
       queueIndex: index,
     })
     applyRoom(data)
+    if (session !== roomState().session) return false
     // Newly created rooms start paused. Finish initialization before enabling player feedback.
     const setup: Operation[] = []
     if (playing) setup.push({ cmd: 2 })
@@ -328,6 +416,7 @@ export async function createRoom(options: CreateRoomOptions): Promise<boolean> {
       const result = await call('songOper', { showID, ...operation })
       if (session !== roomState().session) return false
       applyRoom(result)
+      if (session !== roomState().session) return false
     }
   } catch (error) {
     if (session !== roomState().session) return false
@@ -390,28 +479,54 @@ export async function closeRoom() {
   }
 }
 
-function scheduleRefresh() {
+function scheduleRefresh(elapsed = 0) {
   clearTimeout(timer)
-  timer = setTimeout(() => void refreshRoom(), roomState().interval)
+  const delay = Math.min(MAX_BACKOFF, DEFAULT_INTERVAL * 2 ** failures)
+  timer = setTimeout(() => void refreshRoom(), Math.max(250, delay - elapsed))
 }
 
-export async function refreshRoom() {
+export async function refreshRoom(forceQueue = false) {
   const { session, room, syncing, pending } = roomState()
   if (reading || !room || !syncing || pending) return
   clearTimeout(timer)
   if (operations.length) return scheduleRefresh()
   reading = true
   const before = writes
+  const started = Date.now()
+  const current = () => session === roomState().session && before === writes && !roomState().pending
   try {
     const data = await call('heartbeat', { showID: room })
-    if (session === roomState().session && before === writes && !roomState().pending) applyRoom(data)
+    if (!current()) return
+    applyRoom(data)
+    if (!current()) return
+    const state = roomState()
+    // Entry and heartbeat can contain only the current track. PC reads the playlist with cmd 0.
+    const now = Date.now()
+    const stale = Number(data.mediaVersion) > state.mediaVersion || !lastMediaAt || now - lastMediaAt >= QUEUE_REFRESH
+    if (forceQueue || (stale && now >= mediaRetryAt)) {
+      try {
+        const media = await call('songOper', { showID: room, cmd: 0 })
+        if (!current()) return
+        lastMediaAt = Date.now()
+        mediaRetryAt = 0
+        applyRoom(media, false, true)
+      } catch (error) {
+        if (!current()) return
+        // A playlist read failure must not delay play/pause or membership updates.
+        mediaRetryAt = Date.now() + MAX_BACKOFF
+        failed(error, '無法更新房間歌單。')
+      }
+    }
+    failures = 0
   } catch (error) {
-    if (session === roomState().session && before === writes && !roomState().pending)
+    if (current()) {
+      failures = Math.min(failures + 1, 4)
       failed(error, '同步失敗，請重試。')
+    }
   } finally {
     if (session === roomState().session) {
       reading = false
-      if (roomState().syncing && !roomState().pending) scheduleRefresh()
+      if (roomState().syncing && !roomState().pending) scheduleRefresh(failures ? 0 : Date.now() - started)
     }
   }
 }
@@ -425,52 +540,193 @@ export function expectedPosition(): number {
 export type RoomReport =
   | { type: 'play' | 'pause' }
   | { type: 'seek'; position: number }
-  | { type: 'song'; song: Song; index?: number }
+  | { type: 'song'; song: RoomSong; index?: number }
+  | { type: 'queue'; tracks: RoomSong[]; index: number }
   | { type: 'mode'; mode: string }
 
 // Serialize writes; an older response must never roll back a newer local action.
 async function sendOperations(showID: string, previous: RoomState) {
   const { session } = previous
+  let corrected = false
   while (operations.length) {
+    const operation = operations[0]
     try {
-      const data = await call('songOper', { showID, ...operations[0] })
+      const data = await call('songOper', { showID, ...operation })
       if (session !== roomState().session) return
       if (roomState().pending === 'quit') {
         operations = []
         return
       }
       operations.shift()
-      if (!operations.length && !roomState().pending) applyRoom(data, true)
+      corrected = false
+      const sample = data.songPlayingInfo ?? data.songInfo
+      if (
+        !operations.length &&
+        operation.cmd === 4 &&
+        sample?.playStatus === 0 &&
+        sample.playingSongInfo?.songID === operation.songPlaying?.songID &&
+        roomState().playingFlag
+      ) {
+        // Selecting a song can leave the transport paused. Start only the acknowledged selection.
+        operations.push({ cmd: 2 })
+      }
+      if (operations.length && operation.cmd === 1 && data.mediaVersion !== undefined) {
+        setRoom({ mediaVersion: data.mediaVersion })
+        for (const next of operations) if (next.cmd === 1) next.mediaVersion = data.mediaVersion
+      }
+      if (!operations.length && !roomState().pending) {
+        applyRoom(data, true, operation.cmd === 1)
+        if (operation.cmd === 1 && !data.songList) lastMediaAt = 0
+      }
     } catch (error) {
       if (session !== roomState().session) return
+      if (error instanceof RoomRequestError && error.code === 10003 && !roomState().pending) {
+        // Another client may have advanced the song. Never replay the rejected write blindly.
+        try {
+          const media = await call('songOper', { showID, cmd: 0 })
+          if (session !== roomState().session) return
+          if (roomState().pending) {
+            operations = []
+            return
+          }
+          const snapshot = media.songPlayingInfo ?? media.songInfo
+          if (
+            !corrected &&
+            operations.length === 1 &&
+            operation.cmd === 4 &&
+            operation.songPlaying &&
+            snapshot?.playingSongInfo?.songID === previous.playing?.id &&
+            media.songList?.length
+          ) {
+            const selected = operation.songPlaying
+            const queue = roomQueue(media)
+            const index = queue.findIndex((track) => track.id === selected.songID)
+            if (
+              index >= 0 &&
+              index !== selected.songIndex &&
+              queue.filter((track) => track.id === selected.songID).length === 1
+            ) {
+              corrected = true
+              operations[0] = { cmd: 4, songPlaying: selection(queue[index], index) }
+              applyRoom({
+                songList: media.songList,
+                mediaVersion: media.mediaVersion,
+                songRandomIndex: media.songRandomIndex,
+              })
+              continue
+            }
+          }
+          if (snapshot?.playingSongInfo) {
+            const intent = roomState()
+            const expected = expectedPosition()
+            operations = []
+            applyRoom(media, true, true)
+            const actual = roomState()
+            if (
+              actual.joined &&
+              (intent.playing?.id !== actual.playing?.id ||
+                intent.playingFlag !== actual.playingFlag ||
+                intent.playMode !== actual.playMode ||
+                Math.abs(expectedPosition() - expected) > 2 ||
+                intent.queue.length !== actual.queue.length ||
+                intent.queue.some((track, i) => actual.queue[i].id !== track.id))
+            )
+              setRoom({ error: 'QQ 音樂未接受這次操作，已重新同步房間。' })
+            return
+          }
+        } catch (readError) {
+          if (session !== roomState().session) return
+          error = readError
+        }
+      }
       operations = []
       if (!roomState().pending) {
-        const { playing, playingFlag, playMode, queueIndex, offset, anchorAt } = previous
-        updateRoom({ playing, playingFlag, playMode, queueIndex, offset, anchorAt, revision: roomState().revision + 1 })
+        const { playing, playingFlag, playMode, queue, queueIndex, randomOrder, offset, anchorAt } = previous
+        updateRoom({
+          playing,
+          playingFlag,
+          playMode,
+          queue,
+          queueIndex,
+          randomOrder,
+          offset,
+          anchorAt,
+          revision: roomState().revision + 1,
+        })
         failed(error, '操作未同步到房間，請重試。')
-        if (roomState().joined) scheduleRefresh()
+        if (roomState().joined) {
+          lastMediaAt = 0
+          scheduleRefresh()
+        }
       }
       return
     }
   }
 }
 
+function selection(track: RoomSong, index: number): Selection {
+  // QQ room responses use mobile type 1 for ordinary catalog tracks; PC writes type 0.
+  const songType = track.songType === 1 ? 0 : (track.songType ?? 0)
+  return { songID: track.id, songType, ...(index >= 0 && { songIndex: index }) }
+}
+
 export function reportAction(action: RoomReport, position?: number) {
   const state = roomState()
   if (!state.room || !state.joined || !state.syncing || state.pending) return
   let operation: Operation
-  if (action.type === 'song') {
+  if (action.type === 'queue') {
+    const { tracks, index } = action
+    if (!tracks[index] || tracks.length > MAX_QUEUE || !tracks.every(canShare) || state.mediaVersion < 0) {
+      setRoom({ error: '無法更新房間歌單，請確認歌單與歌曲後重試。' })
+      return
+    }
+    const songList = tracks.map(selection)
+    operation = { cmd: 1, songPlaying: songList[index], mediaVersion: state.mediaVersion, songList }
+    const changed = tracks[index].id !== state.playing?.id
+    updateRoom({
+      queue: tracks,
+      queueIndex: index,
+      randomOrder: [],
+      playing: tracks[index],
+      revision: state.revision + 1,
+      ...(changed && { offset: 0, anchorAt: Date.now() }),
+    })
+  } else if (action.type === 'song') {
     if (!canShare(action.song)) return
     const queueIndex =
       action.index !== undefined && state.queue[action.index]?.id === action.song.id
         ? action.index
         : state.queue.findIndex((track) => track.id === action.song.id)
-    updateRoom({ playing: action.song, playingFlag: true, offset: 0, anchorAt: Date.now(), queueIndex })
-    operation = { cmd: 4, songPlaying: { songID: action.song.id, songType: 0 } }
+    let queue = state.queue
+    if (queueIndex < 0 && state.mediaVersion >= 0) {
+      if (state.queue.length >= MAX_QUEUE || !state.queue.every(canShare)) {
+        setRoom({ error: '無法加入這首歌，請從房間歌單選曲。' })
+        return
+      }
+      const songPlaying = selection(action.song, state.queue.length)
+      operation = {
+        cmd: 1,
+        songPlaying,
+        mediaVersion: state.mediaVersion,
+        songList: [...state.queue.map(selection), songPlaying],
+      }
+      queue = [...state.queue, action.song]
+    } else {
+      operation = { cmd: 4, songPlaying: selection(state.queue[queueIndex] ?? action.song, queueIndex) }
+    }
+    updateRoom({
+      playing: action.song,
+      playingFlag: true,
+      offset: 0,
+      anchorAt: Date.now(),
+      queue,
+      queueIndex: queue === state.queue ? queueIndex : queue.length - 1,
+      revision: state.revision + 1,
+    })
   } else if (action.type === 'mode') {
-    const playMode = modes.findIndex((mode) => mode === action.mode)
+    const playMode = roomModes.findIndex((mode) => mode === action.mode)
     if (playMode < 0) return
-    setRoom({ playMode: modes[playMode] })
+    setRoom({ playMode: roomModes[playMode], revision: state.revision + 1 })
     operation = { cmd: 6, playMode }
   } else if (action.type === 'seek') {
     if (!Number.isFinite(action.position) || action.position < 0) return

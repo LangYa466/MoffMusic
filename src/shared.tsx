@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from 'react'
 import { Glyph } from './icons'
+import { useRoom } from './listen'
 import { api, favoriteRequest, LoginRequired, personal, time, type Artist, type Playlist, type Song } from './catalog'
 import { enqueue, move, play, remove, setShuffle, usePlayer, type StationSource } from './player'
 import { useText } from './language'
@@ -171,7 +172,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
 export function Like({ track }: { track: Song }) {
   const tr = useText()
   const favorites = useContext(Favorites)!
-  if (track.local) return null
+  if (track.local || !track.mid) return null
   const liked = favorites.ids.has(track.mid)
   const saving = favorites.pending.has(track.mid)
   const busy = saving || favorites.loading
@@ -300,6 +301,8 @@ export const TrackList = memo(function TrackList({
   const tr = useText()
   const current = usePlayer((s) => s.tracks[s.index])
   const index = usePlayer((s) => s.index)
+  const inRoom = useRoom((s) => queue && s.joined)
+  const canEdit = useRoom((s) => !queue || !s.joined || (s.mediaVersion >= 0 && s.queueIndex >= 0 && !s.pending))
   const list = useRef<HTMLDivElement>(null)
   const movement = useRef<{ from: number; direction: -1 | 1; keyboard: boolean } | null>(null)
   function reorder(from: number, direction: -1 | 1, keyboard: boolean) {
@@ -337,16 +340,24 @@ export const TrackList = memo(function TrackList({
     <div ref={list} className={queue ? 'tracks compact' : numbers ? 'tracks numbered' : 'tracks'}>
       {tracks.map((t, i) => (
         <div
-          key={`${t.mid}-${i}`}
+          key={`${t.mid || t.id}-${i}`}
           aria-current={(queue ? index === i : current?.mid === t.mid) || undefined}
           className={'track' + ((queue ? index === i : current?.mid === t.mid) ? ' current' : '')}
         >
-          <button className="thumb" title={'播放 ' + tr(t.name)} onClick={() => play(tracks, i, [], true, source)}>
+          <button
+            className="thumb"
+            title={'播放 ' + tr(t.name || `歌曲 ${t.id}`)}
+            onClick={() => play(tracks, i, [], true, source)}
+          >
             {numbers ? <span>{numbers.get(t)}</span> : <Cover src={t.album.cover} />}
             <Glyph name={(queue ? index === i : current?.mid === t.mid) ? 'playing' : 'play'} size={18} />
           </button>
           <div className="track-name">
-            <a href={link('song', t.mid, t.name)}>{tr(t.name)}</a>
+            {t.mid ? (
+              <a href={link('song', t.mid, t.name)}>{tr(t.name)}</a>
+            ) : (
+              <span>{tr(t.name || `歌曲 ${t.id}`)}</span>
+            )}
             <Artists list={t.artists} />
           </div>
           {!queue && !numbers && (
@@ -362,18 +373,27 @@ export const TrackList = memo(function TrackList({
           <Like track={t} />
           {queue ? (
             <>
-              <button className="move-up" title="上移" disabled={i === 0} onClick={(e) => reorder(i, -1, !e.detail)}>
+              <button
+                className="move-up"
+                title="上移"
+                disabled={!canEdit || i === 0}
+                onClick={(e) => reorder(i, -1, !e.detail)}
+              >
                 <ChevronUp size={16} />
               </button>
               <button
                 className="move-down"
                 title="下移"
-                disabled={i === tracks.length - 1}
+                disabled={!canEdit || i === tracks.length - 1}
                 onClick={(e) => reorder(i, 1, !e.detail)}
               >
                 <ChevronDown size={16} />
               </button>
-              <button title={tr('從播放列表移除')} onClick={() => remove(i)}>
+              <button
+                title={tr(inRoom ? '從房間歌單移除' : '從播放列表移除')}
+                disabled={!canEdit || (inRoom && tracks.length === 1)}
+                onClick={() => remove(i)}
+              >
                 <X size={16} />
               </button>
             </>
