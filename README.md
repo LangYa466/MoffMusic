@@ -55,7 +55,7 @@ MoffMusic 是支援本機音樂與 QQ 音樂的非官方桌面播放器。
 
 ## 致謝 · Thanks
 
-特別感謝 [amtoaer/Lyrune](https://github.com/amtoaer/lyrune) 分享 QQ 音樂客戶端的實作，讓我們能對照收藏、歌單分頁、歌手與專輯的請求格式。
+特別感謝 [amtoaer/Lyrune](https://github.com/amtoaer/lyrune) 分享 QQ 音樂客戶端的實作，讓我們能對照[分類搜尋](https://github.com/amtoaer/lyrune/blob/3de187db3af3381783b1eeb5b80eb002909b5fcc/crates/lyrune-api/src/client/search.rs)、收藏、歌單分頁、歌手與專輯的請求格式。
 
 - [QQ Music API](https://github.com/yakult-green-tea/qq-music-api) — QQ 音樂登入、曲庫與播放服務。
 - [AMLL](https://github.com/amll-dev/applemusic-like-lyrics) — 同步歌詞渲染與動態效果。

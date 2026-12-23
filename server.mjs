@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import express from 'express'
-import { catalogPage } from './catalog-requests.mjs'
+import { catalogPage, catalogSearch } from './catalog-requests.mjs'
 import {
   InvitationError,
   isInviteUrl,
@@ -87,7 +87,6 @@ function localKey(directory) {
 
 const root = dirname(fileURLToPath(import.meta.url))
 const reads = new Set([
-  '/search',
   '/recommend/playlists',
   '/recommend/radar',
   '/user/daily-songs',
@@ -138,7 +137,7 @@ async function credentialOf(req) {
   const secrets = { current: env.QQ_SESSION_SECRET, previous: process.env.QQ_SESSION_SECRET_PREVIOUS }
   try {
     const session = await ltProtocol.createResolver({ secrets }).resolve(decodeURIComponent(token))
-    return { missing: false, credential: session?.credential ?? null }
+    return { missing: false, credential: session?.credential ?? null, device: session?.device }
   } catch {
     return { missing: false, credential: null }
   }
@@ -371,6 +370,12 @@ app.use('/api', express.json({ limit: '128kb' }), (req, res, next) => {
     return res.sendStatus(403)
   }
   next()
+})
+app.get('/api/search', async (req, res) => {
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const result = await catalogSearch(req.query, await credentialOf(req), controller.signal)
+  if (!res.destroyed) res.status(result.status).set(result.headers).json(result.body)
 })
 app.get('/api/catalog/:kind/:id', catalogPage)
 app.post('/api/listen/resolve', resolveListenLink)

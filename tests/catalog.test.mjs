@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { startServer } from '../server.mjs'
-import { api, album, collection, library, playlist, recommended, song, station } from '../src/catalog.ts'
+import { api, album, collection, library, playlist, recommended, singer, song, station } from '../src/catalog.ts'
 
 test('legacy and nested metadata retain usable links and media identifiers', () => {
   const track = song({ Track: { mid: 'track', media_mid: 'file', album: { title: 'Record' }, albumMid: 'album' } })
@@ -12,6 +13,7 @@ test('legacy and nested metadata retain usable links and media identifiers', () 
   assert.equal(track.album.mid, 'album')
   assert.match(track.album.cover, /album\.jpg/)
   assert.equal(album({ albumInfo: { pmid: 'record', artistName: 'Band' } }).artist, 'Band')
+  assert.equal(album({ albummid: 'record', name: 'Album', singer: '<em>Band</em>' }).artist, 'Band')
   assert.equal(album({ pmid: 'record' }).mid, 'record')
   const list = playlist({ dissId: 42, dissName: 'List', imgUrl: '//example.com/list' })
   assert.deepEqual([list.id, list.name, list.cover], ['42', 'List', 'https://example.com/list'])
@@ -27,11 +29,11 @@ async function catalogServer(t) {
   t.after(() => {
     delete globalThis.location
   })
-  return origin
+  return { origin, directory }
 }
 
 test('room IDs resolve the exact recording and media file without a placeholder MID', async (t) => {
-  const origin = await catalogServer(t)
+  const { origin } = await catalogServer(t)
   const local = globalThis.fetch
   const track = { id: 98149, mid: '00433DrP4D7ijF', title: 'You Raise Me Up', file: { media_mid: '000qY2Hj2grUjV' } }
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -50,8 +52,115 @@ test('room IDs resolve the exact recording and media file without a placeholder 
   assert.equal((await lookup(98151)).status, 502, 'never play a different recording')
 })
 
+test('signed-in search handles mobile song highlights and desktop category links', async (t) => {
+  const { origin, directory } = await catalogServer(t)
+  const require = createRequire(import.meta.url)
+  const root = dirname(require.resolve('@yakult-green-tea/qq-music-api/serverless'))
+  const { createSealedSessionResolver } = require(join(root, 'sealedResolver.js'))
+  const current = process.env.QQ_SESSION_SECRET || readFileSync(join(directory, 'key'), 'utf8')
+  const token = await createSealedSessionResolver({ secrets: { current } }).issue({
+    credential: { musicid: '12345', musickey: 'k'.repeat(43), loginType: 6 },
+    expiresAt: Date.now() + 60000,
+  })
+  const local = globalThis.fetch
+  const track = {
+    id: 12,
+    mid: 'track',
+    type: 1,
+    title: '<em>星空</em>',
+    singer: [{ mid: 'artist', name: '樂團' }],
+    file: { media_mid: 'file' },
+  }
+  const categories = [
+    { item_song: [track, { ...track, mid: 'special', type: 13 }] },
+    { singer: { list: [{ singerMID: 'artist', singerName: '<em>樂團</em>' }] } },
+    { album: { list: [{ albumMID: 'record', albumName: '星空', singerName: '樂團' }] } },
+    { songlist: { list: [{ dissid: '321', dissname: '星空', creator: { name: '歌迷' } }] } },
+  ]
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) {
+      return local(url, { ...init, headers: { ...init.headers, Cookie: `qqmusic_session=${token}` } })
+    }
+    const { comm, req_0: request } = JSON.parse(init.body)
+    const { search_type: type, searchid, query, page_num: page } = request.param
+    if (query === 'Westlife') {
+      const lite = request.method === 'DoSearchForQQMusicLite'
+      const item_song = lite ? [{ mid: 'westlife', title: 'You Raise Me Up' }] : []
+      const data = { body: { item_song }, meta: { nextpage: -1, estimate_sum: 0 } }
+      return Response.json({ code: 0, req_0: { code: 0, data } })
+    }
+    const mobile = type === 0
+    if (
+      !init.headers.Cookie ||
+      comm.ct !== (mobile ? 11 : 19) ||
+      request.method !== (mobile ? 'DoSearchForQQMusicMobile' : 'DoSearchForQQMusicDesktop') ||
+      !/^\d{17,18}$/.test(searchid) ||
+      query !== '星空'
+    ) {
+      return Response.json({ code: 0, req_0: { code: 2001 } })
+    }
+    const body = page === 1 ? categories[type] : { item_song: [] }
+    return Response.json({ code: 0, req_0: { code: 0, data: { body, meta: { nextpage: '3' } } } })
+  })
+  const search = (type, page = 1) => api('/search', { keyword: ' 星空 ', type, page })
+  const first = await search('song')
+  const hit = song(first.items[0])
+  assert.deepEqual([hit.name, hit.mid, hit.mediaMid, hit.artists[0].mid], ['星空', 'track', 'file', 'artist'])
+  assert.deepEqual(
+    first.items.map((item) => item.type),
+    [0, 13],
+  )
+  assert.equal(first.next, 3)
+  const last = await search('song', first.next)
+  assert.deepEqual([last.items, last.more], [[], false])
+  assert.deepEqual(singer((await search('singer')).items[0]), { mid: 'artist', name: '樂團' })
+  const record = album((await search('album')).items[0])
+  assert.deepEqual([record.mid, record.artist], ['record', '樂團'])
+  const list = playlist((await search('playlist')).items[0])
+  assert.deepEqual([list.id, list.owner], ['321', '歌迷'])
+  const recovered = await api('/search', { keyword: 'Westlife' })
+  assert.equal(recovered.items[0].title, 'You Raise Me Up')
+})
+
+test('search switches only a rejected first page to Lite and keeps subsequent results in order', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const { method, param } = JSON.parse(init.body).req_0
+    const page = param.page_num
+    const lite = method === 'DoSearchForQQMusicLite'
+    if (!lite && (page === 1 || param.query === 'Other')) return Response.json({ code: 0, req_0: { code: 2001 } })
+    const body = lite
+      ? { item_song: [{ mid: `hit${page}`, title: 'Song' }] }
+      : { song: { list: [{ mid: 'hit1', title: 'Different ranking' }] } }
+    const data = { body, meta: { nextPage: 2 } }
+    return Response.json({ code: 0, req_0: { code: 0, data } })
+  })
+  const first = await api('/search', { keyword: 'Song' })
+  const second = await api('/search', { keyword: 'Song', page: first.next, source: first.source })
+  assert.deepEqual([first.items[0].mid, second.items[0].mid, second.more], ['hit1', 'hit2', false])
+  await assert.rejects(api('/search', { keyword: 'Other', page: 2 }), /暫時拒絕這次搜尋/)
+})
+
+test('empty results, malformed responses and invalid search terms remain distinct', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const { query } = JSON.parse(init.body).req_0.param
+    const data = { body: { album: { list: query === 'Empty' ? [] : null } }, meta: { nextpage: 2 } }
+    return Response.json({ code: 0, req_0: { code: 0, data } })
+  })
+  const result = await api('/search', { keyword: 'Empty', type: 'album' })
+  assert.deepEqual([result.items, result.more], [[], false])
+  await assert.rejects(api('/search', { keyword: 'Malformed', type: 'album' }), /502/)
+  await assert.rejects(api('/search', { keyword: '   ' }), /400/)
+  await assert.rejects(api('/search', { keyword: 'Song', type: 'unknown' }), /400/)
+})
+
 test('catalog pages follow upstream cursors even when entries are skipped', async (t) => {
-  const origin = await catalogServer(t)
+  const { origin } = await catalogServer(t)
   const local = globalThis.fetch
   const signal = AbortSignal.timeout(5000)
   const track = { mid: 'abc', name: 'Song' }
@@ -63,8 +172,8 @@ test('catalog pages follow upstream cursors even when entries are skipped', asyn
         ? { songlist: [track], hasmore: 1 }
         : { songlist: [track, { mid: 'next', title: 'Next' }], hasmore: 0 },
     GetSingerSongList: () => ({ song_list: [{}, { track }], total_num: 3 }),
-    DoSearchForQQMusicLite: ({ page_num }) => ({
-      body: { item_song: [track] },
+    DoSearchForQQMusicDesktop: ({ page_num }) => ({
+      body: { song: { list: [track] } },
       meta: { nextPage: page_num === 1 ? 3 : 0 },
     }),
     GetAlbumList: () => ({ album_list: Array.from({ length: 13 }, (_, id) => ({ id })), total_num: 15 }),

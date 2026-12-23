@@ -60,7 +60,7 @@ export function album(raw: Raw): Album {
     artist:
       artists(a)
         .map((s) => s.name)
-        .join('、') || text(a.singerName || a.artistName || a.artist),
+        .join('、') || text(a.singerName || a.artistName || a.artist || a.singer),
   }
 }
 export function song(raw: Raw): Song {
@@ -157,7 +157,7 @@ export async function api(
   if (response.status === 422) throw new NoContent('QQ 音樂目前沒有提供這項內容。')
   if (path === '/search' && response.status === 502) {
     const failure = await response.json()
-    if (failure.upstreamCode === 2001) throw new Error('QQ 音樂暫時拒絕這次搜尋。請稍後重試，或登入後搜尋。')
+    if (failure.upstreamCode === 2001) throw new Error('QQ 音樂暫時拒絕這次搜尋，請稍後再試。')
   }
   if (path.startsWith('/listen/') && !response.ok) {
     const failure = await response.json().catch(() => null)

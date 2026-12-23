@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import {
@@ -208,11 +208,12 @@ export function SearchPage({ keyword, category }: { keyword: string; category: C
   const tr = useText()
   const q = useInfiniteQuery({
     queryKey: ['search', keyword, category],
-    initialPageParam: 1,
+    initialPageParam: { page: 1 },
     enabled: !!keyword,
     queryFn: ({ pageParam, signal }) =>
-      api('/search', { keyword, type: category, page: pageParam, limit: 20 }, undefined, signal),
-    getNextPageParam: (last) => (last.more ? (last.next as number) : undefined),
+      api('/search', { keyword, type: category, ...pageParam, limit: 20 }, undefined, signal),
+    getNextPageParam: (last) =>
+      last.more ? { page: last.next as number, ...(last.source === 'lite' && { source: 'lite' }) } : undefined,
   })
   const items = useMemo(() => q.data?.pages.flatMap((p) => p.items) || [], [q.data])
   const results = useMemo(() => (category === 'song' ? songs(items) : []), [category, items])
@@ -260,8 +261,10 @@ export function SearchPage({ keyword, category }: { keyword: string; category: C
                 })}
               </div>
             ))}
-          {(q.isPending || q.error) && <Feedback error={q.error} retry={q.refetch} />}
-          {q.hasNextPage && (
+          {(q.isPending || q.error) && (
+            <Feedback error={q.error} retry={q.isFetchNextPageError ? q.fetchNextPage : q.refetch} />
+          )}
+          {q.hasNextPage && !q.isFetchNextPageError && (
             <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>
               {tr('載入更多')}
             </button>
@@ -273,13 +276,18 @@ export function SearchPage({ keyword, category }: { keyword: string; category: C
 }
 export function SearchBar({ keyword, category }: { keyword: string; category: string }) {
   const tr = useText()
+  const client = useQueryClient()
   const [query, setQuery] = useState(keyword)
   return (
     <form
       className="search"
       onSubmit={(e) => {
         e.preventDefault()
-        if (query.trim()) location.hash = 'search?' + new URLSearchParams({ keyword: query.trim(), type: category })
+        const value = query.trim()
+        if (!value) return
+        const target = '#search?' + new URLSearchParams({ keyword: value, type: category })
+        if (target !== location.hash) location.hash = target
+        else void client.resetQueries({ queryKey: ['search', value, category], exact: true })
       }}
     >
       <Search size={17} />

@@ -1,14 +1,117 @@
+import { randomInt } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
-// The pinned SDK lacks public routes for these collections and ID-only song lookups.
+// The pinned SDK only exposes Lite search and lacks some catalog routes.
 const require = createRequire(import.meta.url)
-const root = dirname(require.resolve('@yakult-green-tea/qq-music-api/package.json'))
-const { createSessionMusicuClient } = require(join(root, 'dist/src/services/recommend/sessionMusicu.js'))
-const { failureResult } = require(join(root, 'dist/src/services/recommend/newRouteResult.js'))
-const { QqApiError } = require(join(root, 'dist/src/protocol/errors.js'))
+const root = join(dirname(require.resolve('@yakult-green-tea/qq-music-api/package.json')), 'dist/src')
+const { createSessionMusicuClient } = require(join(root, 'services/recommend/sessionMusicu.js'))
+const { failureResult, okResult } = require(join(root, 'services/recommend/newRouteResult.js'))
+const { keywordOf, searchTypeOf, searchResult } = require(join(root, 'services/search/search.js'))
+const { credentialMusicId } = require(join(root, 'services/auth/androidDevice.js'))
+const { credentialCookieHeader } = require(join(root, 'services/auth/musicuProtocol.js'))
+const { WEB_PLAYER_HEADERS, webGtkOf } = require(join(root, 'protocol/clientProfiles.js'))
+const { QqApiError } = require(join(root, 'protocol/errors.js'))
+const { createMusicuClient } = require(join(root, 'protocol/musicu.js'))
+const { createFetchTransport } = require(join(root, 'transport/fetch.js'))
 
 const albumPageSize = 12
+const searchTypes = { song: 0, singer: 1, album: 2, playlist: 3 }
+
+function desktopSearchClient({ credential, device }) {
+  return createMusicuClient({
+    http: createFetchTransport(),
+    comm: {
+      ct: 19,
+      cv: 2201,
+      chid: '0',
+      uin: credential ? credentialMusicId(credential) : '0',
+      g_tk: webGtkOf(credential?.musickey ?? ''),
+      ...(credential && { guid: device.openUdid, tmeLoginType: credential.loginType }),
+    },
+    headers: {
+      ...WEB_PLAYER_HEADERS,
+      Referer: 'https://y.qq.com/portal/player.html',
+      ...(credential && { Cookie: credentialCookieHeader(credential) }),
+    },
+  })
+}
+
+// Lyrune's search ID reserves the low 32 bits for milliseconds since UTC midnight.
+function searchId() {
+  const high = BigInt(randomInt(1, 21)) << 54n
+  const middle = BigInt(randomInt(0, 2 ** 22 + 1)) << 32n
+  return String(high + middle + BigInt(Date.now() % 86_400_000))
+}
+
+async function searchPage({ type, keyword, page, limit }, auth, signal) {
+  // Mobile song search returns empty pages without an account.
+  const mobile = type === 'song' && !!auth.credential
+  const client = mobile ? createSessionMusicuClient(auth) : desktopSearchClient(auth)
+  const data = await client.execute(
+    {
+      module: 'music.search.SearchCgiService',
+      method: mobile ? 'DoSearchForQQMusicMobile' : 'DoSearchForQQMusicDesktop',
+      param: {
+        searchid: searchId(),
+        query: keyword,
+        search_type: searchTypes[type],
+        num_per_page: limit,
+        page_num: page,
+        grp: mobile ? 1 : 0,
+        ...(mobile && { highlight: 1, selectors: {}, vec_selectors: [] }),
+      },
+      readOnly: true,
+      operation: 'search',
+    },
+    { signal },
+  )
+  const category = type === 'playlist' ? 'songlist' : type
+  const items = mobile ? data?.body?.item_song : data?.body?.[category]?.list
+  const meta = data?.meta
+  if (Number(data?.code ?? 0) !== 0 || !Array.isArray(items)) {
+    throw new QqApiError('invalid-response')
+  }
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new QqApiError('invalid-response')
+    // QQ reports ordinary recordings as type 1 on mobile, but playback expects 0.
+    if (mobile && item.type === 1) item.type = 0
+  }
+  // Mobile can return a false empty first page even with estimate_sum = 0.
+  if (mobile && page === 1 && !items.length) return null
+  const next = Number(meta?.nextpage ?? meta?.nextPage)
+  const more = items.length > 0 && Number.isSafeInteger(next) && next > page
+  return { items, total: meta?.sum, more, next: more ? next : 0 }
+}
+
+export async function catalogSearch(query, auth, signal) {
+  try {
+    const keyword = keywordOf(query.keyword)
+    const type = searchTypeOf(query.type)
+    const page = Number(query.page ?? 1)
+    const limit = Number(query.limit ?? 10)
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1)
+      throw new QqApiError('input')
+    const params = { keyword, type, page, limit: Math.min(limit, 20) }
+    // Never mix rankings from different search services in a paginated list.
+    if (page === 1 || query.source !== 'lite') {
+      try {
+        const result = await searchPage(params, auth, signal)
+        if (result) return okResult({ type, page, limit: params.limit, ...result })
+      } catch (error) {
+        if (page !== 1 || error.upstreamCode !== 2001) throw error
+      }
+    }
+    signal.throwIfAborted()
+    const result = await searchResult(params, null, {
+      fetcher: (url, init) => fetch(url, { ...init, signal: AbortSignal.any([signal, init.signal]) }),
+    })
+    if (result.status === 200) result.body.source = 'lite'
+    return result
+  } catch (error) {
+    return failureResult('search', error)
+  }
+}
 
 function request(kind, id, offset) {
   if (kind === 'song')
