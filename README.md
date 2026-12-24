@@ -47,7 +47,9 @@ QQ 音樂優先以歌曲 MID 或 ISRC 查詢 [AMLL TTML 歌詞庫](https://githu
 
 請從本專案 Releases 下載並核對 `SHA256SUMS`。macOS 版使用臨時簽章，未經 Apple 公證；打開 DMG 後拖到「應用程式」。關閉視窗會保留播放，按 `⌘Q` 才會結束。Windows 安裝檔未簽章。
 
-登入狀態保存在目前使用者的桌面設定檔，重啟後可沿用有效授權，並在執行中定期嘗試續期。登出或 QQ 授權失效後需重新登入。線上功能受帳號、地區與內容授權限制。
+桌面版使用作業系統的安全儲存機制加密登入資料。更新後會自動移轉仍有效的登入，舊版登入若已過期或遺失，請重新掃碼一次。程式會在授權即將到期時嘗試續期；長時間未開啟也會在下次使用時嘗試還原。暫時斷線不會清除已儲存的登入。主動登出會刪除登入資料；若 QQ 拒絕授權，需重新登入。
+
+Linux 需有可用且已解鎖的 KWallet 或 Secret Service（如 GNOME Keyring）。無法安全儲存時會顯示提示，新登入只在本次執行有效。可解鎖金鑰圈後按「再試一次」。線上功能受帳號、地區與內容授權限制。
 
 **更新**：啟動時及每六小時檢查正式版，有新版才提醒。AppImage 和 Windows 安裝版可自動下載，正常退出後套用。RPM、DEB 和 macOS 會提供下載連結。可到「設定 → 外觀」手動檢查。AppImage 建議命名為 `MoffMusic.AppImage`，避免更新後捷徑失效。
 
@@ -61,7 +63,7 @@ QQ 音樂優先以歌曲 MID 或 ISRC 查詢 [AMLL TTML 歌詞庫](https://githu
 
 ## 致謝 · Thanks
 
-特別感謝 [amtoaer/Lyrune](https://github.com/amtoaer/lyrune) 分享 QQ 音樂客戶端的實作，讓我們能對照[分類搜尋](https://github.com/amtoaer/lyrune/blob/3de187db3af3381783b1eeb5b80eb002909b5fcc/crates/lyrune-api/src/client/search.rs)、收藏、歌單分頁、歌手與專輯的請求格式。
+特別感謝 [amtoaer/Lyrune](https://github.com/amtoaer/lyrune) 分享 QQ 音樂客戶端的實作，讓我們能參考[登入保存與續期](https://github.com/amtoaer/lyrune/blob/3de187db3af3381783b1eeb5b80eb002909b5fcc/crates/lyrune-api/src/account.rs)，並對照[分類搜尋](https://github.com/amtoaer/lyrune/blob/3de187db3af3381783b1eeb5b80eb002909b5fcc/crates/lyrune-api/src/client/search.rs)、收藏、歌單分頁、歌手與專輯的請求格式。
 
 - [QQ Music API](https://github.com/yakult-green-tea/qq-music-api) — QQ 音樂登入、曲庫與播放服務。
 - [AMLL](https://github.com/amll-dev/applemusic-like-lyrics) — 歌詞解析、逐字渲染與動態封面背景。

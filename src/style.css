@@ -272,6 +272,16 @@ aside nav .art {
 .account span {
   margin-right: auto;
 }
+.account-warning {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.account-warning button {
+  color: var(--berry);
+  background: none;
+  padding: 4px;
+}
 .mobile-tabs {
   display: none;
 }

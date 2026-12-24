@@ -19,6 +19,12 @@ import { Welcome, useGuide } from './welcome'
 import './style.css'
 import './settings.css'
 
+declare global {
+  interface Window {
+    onAccountChanged?: (callback: () => void) => () => void
+  }
+}
+
 const cache = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } },
 })
@@ -92,7 +98,13 @@ function Login({ fromRoom }: { fromRoom: boolean }) {
       {qr && <img src={qr} alt={tr('登入 QR Code')} />}
       <p role="status">{tr(message)}</p>
       <button onClick={() => setAttempt((n) => n + 1)}>{tr('更新 QR Code')}</button>
-      <small>{tr('登入會保留在此瀏覽器，直到登出或 QQ 音樂授權到期。')}</small>
+      <small>
+        {tr(
+          window.onAccountChanged
+            ? '桌面版會使用系統金鑰圈加密儲存登入資訊。若無法使用，關閉程式後需重新登入。'
+            : '登入資訊會保留在此瀏覽器，直到登出或授權到期。',
+        )}
+      </small>
     </Modal>
   )
 }
@@ -190,37 +202,85 @@ function App() {
   useEffect(() => {
     if (panel !== 'login') setRoomLogin(false)
   }, [panel])
+  const accountId = account.data && String(account.data.str_musicid ?? account.data.musicid ?? '')
+  const previousAccount = useRef(accountId)
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  useLayoutEffect(() => {
+    // A pending QR status check is not a confirmed account change.
+    if (accountId === undefined) return
+    const previous = previousAccount.current
+    previousAccount.current = accountId
+    if (previous == null || previous === accountId) return
+    if (useRoom.getState().room || useRoom.getState().pending) {
+      resetRoom()
+      if (accountId === null) useRoom.setState({ needsLogin: true, error: '登入狀態已失效，請重新登入。' })
+    }
+    for (const key of ['library', 'likes', 'own', 'radio']) {
+      const filter = { queryKey: [key] }
+      if (accountId === null && (key === 'library' || key === 'likes')) cache.removeQueries(filter)
+      else void cache.resetQueries(filter)
+    }
+  }, [accountId])
+  const { refetch } = account
   useEffect(() => {
-    if (!account.data) return
+    return window.onAccountChanged?.(() => {
+      void cache.cancelQueries({ queryKey: ['account'] })
+      void refetch()
+    })
+  }, [refetch])
+  useEffect(() => {
     const controller = new AbortController()
     let lastCheck = 0
-    async function refresh() {
-      if (Date.now() - lastCheck < 5 * 60_000) return
-      lastCheck = Date.now()
-      try {
-        await api('/login/refresh', {}, {}, controller.signal)
-      } catch (error) {
-        if (error instanceof LoginRequired && !controller.signal.aborted) {
-          if (useRoom.getState().room || useRoom.getState().pending) {
-            resetRoom()
-            useRoom.setState({ needsLogin: true, error: '登入狀態已失效，請重新登入。' })
-          }
-          cache.setQueryData(['account'], null)
-          cache.removeQueries({
-            predicate: (q) => ['library', 'likes', 'own', 'radio'].includes(String(q.queryKey[0])),
-          })
-        }
+    let refreshing = false
+    setRefreshFailed(false)
+    async function refresh(retry = false) {
+      if (refreshing) return
+      if (accountId == null) {
+        if (cache.getQueryState(['account'])?.status === 'error') void refetch()
+        return
       }
+      refreshing = true
+      lastCheck = Date.now()
+      const generation = cache.getQueryState(['account'])?.dataUpdateCount
+      try {
+        await api('/login/refresh', {}, retry ? { retry: true } : {}, controller.signal)
+        if (!controller.signal.aborted) setRefreshFailed(false)
+      } catch (error) {
+        if (controller.signal.aborted || generation !== cache.getQueryState(['account'])?.dataUpdateCount) return
+        if (error instanceof LoginRequired) {
+          void cache.cancelQueries({ queryKey: ['account'] })
+          cache.setQueryData(['account'], { profile: null })
+        } else {
+          setRefreshFailed(true)
+          lastCheck = 0
+        }
+      } finally {
+        refreshing = false
+      }
+    }
+    function focus() {
+      if (Date.now() - lastCheck >= 5 * 60_000) void refresh()
+    }
+    async function online() {
+      if (accountId == null) {
+        await refetch()
+        return
+      }
+      await refresh(true)
+      if (!controller.signal.aborted && (account.retryable || cache.getQueryState(['account'])?.status === 'error'))
+        void refetch()
     }
     void refresh()
     const timer = setInterval(refresh, 3 * 60 * 60 * 1000)
-    window.addEventListener('focus', refresh)
+    window.addEventListener('focus', focus)
+    window.addEventListener('online', online)
     return () => {
       clearInterval(timer)
-      window.removeEventListener('focus', refresh)
+      window.removeEventListener('focus', focus)
+      window.removeEventListener('online', online)
       controller.abort()
     }
-  }, [!!account.data])
+  }, [accountId, account.retryable, refetch])
   useLayoutEffect(() => {
     const element = main.current!
     const top = scrollPositions.current.get(hash) || 0
@@ -310,10 +370,14 @@ function App() {
     await api('/logout')
     void play([], -1)
     location.hash = 'home'
-    cache.setQueryData(['account'], null)
+    void cache.cancelQueries({ queryKey: ['account'] })
+    cache.setQueryData(['account'], { profile: null })
     cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
     await cache.invalidateQueries({ queryKey: ['account'] })
   }
+  const warning = account.isError
+    ? '暫時無法確認登入狀態。'
+    : account.warning || (refreshFailed && '暫時無法更新登入狀態，連線恢復後會再試一次。')
   return (
     <>
       {nav && <button className="shade" aria-label={tr('關閉導覽')} onClick={() => setNav(false)} />}
@@ -346,13 +410,14 @@ function App() {
             <FolderOpen />
             {tr('本機音樂')}
           </a>
-          {!!lists.data?.length && <h3>{tr('播放清單')}</h3>}
-          {lists.data?.map((p) => (
-            <a key={p.id} className={params.get('id') === p.id ? 'selected' : ''} href={playlistLink(p)}>
-              <Cover src={p.cover} />
-              <span>{tr(p.name)}</span>
-            </a>
-          ))}
+          {account.data && !!lists.data?.length && <h3>{tr('播放清單')}</h3>}
+          {account.data &&
+            lists.data?.map((p) => (
+              <a key={p.id} className={params.get('id') === p.id ? 'selected' : ''} href={playlistLink(p)}>
+                <Cover src={p.cover} />
+                <span>{tr(p.name)}</span>
+              </a>
+            ))}
         </nav>
         <div className="account">
           <CircleUserRound />
@@ -401,6 +466,16 @@ function App() {
         </div>
         {failed && (
           <button onClick={() => changeLanguage(useLanguage.getState().locale)}>OpenCC 字典載入失敗，重新載入</button>
+        )}
+        {warning && (
+          <p role="status" className="account-warning">
+            {tr(warning)}{' '}
+            {(account.isError || account.retryable || refreshFailed) && (
+              <button disabled={account.isFetching} onClick={() => account.retry().then(() => setRefreshFailed(false))}>
+                {tr('再試一次')}
+              </button>
+            )}
+          </p>
         )}
         <article key={hash}>
           <Page kind={kind} params={params} />

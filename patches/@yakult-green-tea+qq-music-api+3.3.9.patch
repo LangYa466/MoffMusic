@@ -1,3 +1,15 @@
+diff --git a/node_modules/@yakult-green-tea/qq-music-api/dist/src/serverless/sealedResolver.js b/node_modules/@yakult-green-tea/qq-music-api/dist/src/serverless/sealedResolver.js
+--- a/node_modules/@yakult-green-tea/qq-music-api/dist/src/serverless/sealedResolver.js
++++ b/node_modules/@yakult-green-tea/qq-music-api/dist/src/serverless/sealedResolver.js
+@@ -197,3 +197,8 @@
+         issue: async (session) => sealFor(session.credential, session.expiresAt, now()),
++        // Main-process handoff only. Keep normal reads free of renewal material.
++        desktopSession: async (token) => {
++            const payload = await open(token);
++            return payload && { credential: payload.cred, renewal: refreshMaterialOf(payload.rf ?? {}), expiresAt: payload.exp };
++        },
+         lookup: async (token) => {
+             const payload = await open(token);
 diff --git a/node_modules/@yakult-green-tea/qq-music-api/dist/src/services/user/songLike.js b/node_modules/@yakult-green-tea/qq-music-api/dist/src/services/user/songLike.js
 --- a/node_modules/@yakult-green-tea/qq-music-api/dist/src/services/user/songLike.js
 +++ b/node_modules/@yakult-green-tea/qq-music-api/dist/src/services/user/songLike.js

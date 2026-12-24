@@ -49,12 +49,40 @@ export function Artists({ list }: { list: Artist[] }) {
     </span>
   )
 }
+type AccountStatus = {
+  profile: { str_musicid?: string; musicid?: number; nickname?: string; nick?: string } | null
+  warning?: string
+  retryable?: boolean
+}
 export function useAccount() {
-  return useQuery({
+  const retry = useRef(false)
+  const query = useQuery({
     queryKey: ['account'],
-    queryFn: async () => (await api('/login/status')).data.profile ?? null,
+    queryFn: async ({ signal }): Promise<AccountStatus> => {
+      try {
+        const params = retry.current ? { retry: 1 } : undefined
+        retry.current = false
+        const { data } = await api('/login/status', params, undefined, signal)
+        return { profile: data.profile ?? null, warning: data.warning, retryable: data.retryable }
+      } catch (error) {
+        if (error instanceof LoginRequired) return { profile: null }
+        throw error
+      }
+    },
+    networkMode: 'always',
+    refetchOnReconnect: false,
     staleTime: 5 * 60_000,
   })
+  return {
+    ...query,
+    data: query.data?.profile,
+    warning: query.data?.warning,
+    retryable: query.data?.retryable,
+    retry() {
+      retry.current = true
+      return query.refetch()
+    },
+  }
 }
 export function useLibraryLikes() {
   const account = useAccount()
@@ -67,6 +95,13 @@ export function useLibraryLikes() {
 }
 export function LoginButton() {
   const tr = useText()
+  const account = useAccount()
+  if (!account.data && (account.isPending || (account.isError && account.isFetching))) {
+    return <span role="status">{tr('正在確認登入狀態…')}</span>
+  }
+  if (!account.data && account.isError) {
+    return <button onClick={() => account.refetch()}>{tr('再試一次')}</button>
+  }
   return (
     <button className="accent" onClick={() => usePlayer.setState({ panel: 'login' })}>
       {tr('登入 QQ 音樂')}
@@ -103,10 +138,11 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   const account = useAccount()
   const likes = useLibraryLikes()
+  const current = () => client.getQueryData<AccountStatus>(['account'])?.profile === account.data
   const [confirmed, setConfirmed] = useState<{ account: unknown; ids: Set<string> }>()
   const ids = useMemo(
     () =>
-      likes.data
+      account.data && likes.data
         ? new Set(likes.data.map((t) => t.mid))
         : confirmed && confirmed.account === account.data
           ? confirmed.ids
@@ -123,14 +159,15 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
     retry: false,
     mutationFn: async (track: Song) => {
       const request = favoriteRequest(track, !ids.has(track.mid))
-      if (client.getQueryData(['account']) !== account.data) throw new LoginRequired()
+      if (!current()) throw new LoginRequired()
       const result = await api('/user/song/like', {}, request)
       if (result.liked !== request.liked) throw new Error('未能確認收藏狀態。')
       return request.liked
     },
     onSuccess: async (liked, track) => {
+      if (!current()) return
       await client.cancelQueries({ queryKey: ['likes'] })
-      if (client.getQueryData(['account']) !== account.data) return
+      if (!current()) return
       if (client.getQueryData(['likes'])) {
         client.setQueryData<Song[]>(['likes'], (old = []) => {
           const others = old.filter((t) => t.mid !== track.mid)
@@ -148,6 +185,7 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
       usePlayer.setState({ notice: liked ? '已加入「我喜歡」' : '已取消喜歡' })
     },
     onError(error) {
+      if (!current()) return
       if (error instanceof LoginRequired) usePlayer.setState({ panel: 'login' })
       else usePlayer.setState({ notice: error.message })
       void client.invalidateQueries({ queryKey: ['likes'] })
@@ -160,7 +198,8 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
         pending,
         loading: account.isPending,
         change(track) {
-          if (!account.data || likes.error instanceof LoginRequired) usePlayer.setState({ panel: 'login' })
+          if (!account.data && account.isError) void account.refetch()
+          else if (!account.data || likes.error instanceof LoginRequired) usePlayer.setState({ panel: 'login' })
           else if (!pending.has(track.mid)) mutation.mutate(track)
         },
       }}

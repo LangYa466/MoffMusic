@@ -7,6 +7,7 @@ import { once } from 'node:events'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import express from 'express'
+import { createDesktopAccount } from './desktop-account.mjs'
 import { catalogPage, catalogSearch } from './catalog-requests.mjs'
 import { albumArtwork, amllLyrics, amllSearch } from './lyric-requests.mjs'
 import {
@@ -125,6 +126,7 @@ const ltProtocol = (() => {
     musicu: require(`${base}../services/auth/musicuProtocol.js`),
     authHttp: require(`${base}../transport/fetchAuthHttpClient.js`),
     createResolver: require(`${base}sealedResolver.js`).createSealedSessionResolver,
+    tokenFromCookieString: require(`${base}../routes/sessionToken.js`).tokenFromCookieString,
   }
 })()
 
@@ -132,12 +134,12 @@ const PC_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 async function credentialOf(req) {
+  if (desktopAccount) return req.accountAccess ?? { missing: true, credential: null }
   const cookie = req.headers.cookie || ''
   const token = /(?:^|;\s*)qqmusic_session=([^;]+)/.exec(cookie)?.[1] || ''
   if (!token) return { missing: true, credential: null }
-  const secrets = { current: env.QQ_SESSION_SECRET, previous: process.env.QQ_SESSION_SECRET_PREVIOUS }
   try {
-    const session = await ltProtocol.createResolver({ secrets }).resolve(decodeURIComponent(token))
+    const session = await resolver.resolve(decodeURIComponent(token))
     return { missing: false, credential: session?.credential ?? null, device: session?.device }
   } catch {
     return { missing: false, credential: null }
@@ -244,7 +246,10 @@ async function listenTogether(req, res) {
     res.json({ code: 0, data })
   } catch (error) {
     const code = error.upstreamCode
-    if (code === 1000) return unauthorized(res, auth)
+    if ([1000, 104400, 104401].includes(code)) {
+      await desktopAccount?.check(auth)
+      return unauthorized(res, auth)
+    }
     if (code === 11001 || (code === 11000 && req.params.action === 'heartbeat'))
       return res.status(410).json({ code, message: '一起聽已結束或你已離開房間。' })
     if (code === 10003) return res.status(409).json({ code, message: 'QQ 音樂未接受這次操作，請確認房間狀態後重試。' })
@@ -256,6 +261,9 @@ const app = express()
 const audioSources = new Map()
 let env
 let desktopKey
+let desktopAccount
+let resolver
+let qrAttempt
 let accountGeneration = 0
 app.use((req, res, next) => {
   const port = req.socket.localPort
@@ -373,39 +381,108 @@ app.use('/api', express.json({ limit: '128kb' }), (req, res, next) => {
   }
   next()
 })
-app.get('/api/search', async (req, res) => {
-  const controller = new AbortController()
-  res.once('close', () => controller.abort())
-  const result = await catalogSearch(req.query, await credentialOf(req), controller.signal)
-  if (!res.destroyed) res.status(result.status).set(result.headers).json(result.body)
-})
 app.get('/api/catalog/:kind/:id', catalogPage)
 app.get('/api/lyrics/amll', amllLyrics)
 app.get('/api/lyrics/search', amllSearch)
 app.post('/api/listen/resolve', resolveListenLink)
+app.use('/api', async (req, res, next) => {
+  if (!desktopAccount) return next()
+  const legacy = ltProtocol.tokenFromCookieString(req.headers.cookie || '')
+  const status = req.path === '/login/status' && req.method === 'GET'
+  const restored = await desktopAccount.initialize(legacy, status)
+  if (legacy && restored) res.clearCookie('qqmusic_session', { path: '/api' })
+  if (req.path === '/logout' && req.method === 'GET') {
+    qrAttempt = undefined
+    accountGeneration++
+    audioSources.clear()
+    if (legacy && !restored) res.clearCookie('qqmusic_session', { path: '/api' })
+    await desktopAccount.signOut()
+    return res.json({ code: 200 })
+  }
+  if (req.path.startsWith('/login/qr/')) return next()
+  const generation = accountGeneration
+  const retry = (status && req.query.retry === '1') || (req.path === '/login/refresh' && req.body?.retry === true)
+  const access = await desktopAccount.access(retry)
+  if (status) return res.json({ code: 200, data: await desktopAccount.status(access) })
+  if (req.path === '/login/refresh' && req.method === 'POST' && !access && !desktopAccount.pending) {
+    return unauthorized(res, { missing: true })
+  }
+  if (generation !== accountGeneration || (!access && desktopAccount.pending)) {
+    return res.status(503).json({ code: 503, message: '暫時無法確認登入狀態，請稍後再試。' })
+  }
+  if (req.path === '/login/refresh' && req.method === 'POST') {
+    return res.json({ code: 200 })
+  }
+  req.accountAccess = access
+  next()
+})
+app.get('/api/search', async (req, res) => {
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const result = await catalogSearch(req.query, await credentialOf(req), controller.signal)
+  if (result.status === 401) await desktopAccount?.check(req.accountAccess)
+  if (!res.destroyed) res.status(result.status).set(result.headers).json(result.body)
+})
 app.post('/api/listen/invite', listenInvite)
 app.post('/api/listen/:action', listenTogether)
+function setSessionCookie(res, token, expiresAt) {
+  res.cookie('qqmusic_session', token, { httpOnly: true, sameSite: 'lax', path: '/api', expires: new Date(expiresAt) })
+}
 app.use('/api', async (req, res) => {
   const write = req.method === 'POST' && ['/user/song/like', '/login/refresh'].includes(req.path)
   if (!write && !(req.method === 'GET' && (reads.has(req.path) || detail.test(req.path)))) return res.sendStatus(404)
   const url = new URL(`http://127.0.0.1${req.url}`)
   url.searchParams.delete('cookie')
   const generation = accountGeneration
+  const key = url.searchParams.get('key')
+  const checking = req.path === '/login/qr/check'
+  if (desktopAccount) {
+    if (req.path === '/login/qr/key') qrAttempt = {}
+    if (req.path === '/login/qr/cancel' && qrAttempt?.key === key) qrAttempt = undefined
+    if (checking && (!key || qrAttempt?.key !== key)) return res.json({ code: 800 })
+  }
+  const attempt = qrAttempt
+  const headers = { 'content-type': 'application/json' }
+  if (!desktopAccount) headers.cookie = req.headers.cookie || ''
+  else if (req.accountAccess) headers['x-qq-session'] = req.accountAccess.token
   const response = await handleRequest(
     new Request(url, {
       method: req.method,
-      headers: { cookie: req.headers.cookie || '', 'content-type': 'application/json' },
+      headers,
       body: write ? JSON.stringify(req.body) : undefined,
     }),
     env,
     { qqRelay },
   )
   const cookie = response.headers.get('set-cookie')
-  if (cookie) {
-    if (req.path === '/logout' || req.path === '/login/qr/check') accountGeneration++
-    res.set('Set-Cookie', cookie.replace('Path=/', 'Path=/api'))
-  }
   const result = await response.json()
+  if (desktopAccount && req.path === '/login/qr/key' && attempt === qrAttempt) attempt.key = result.data?.unikey
+  if (checking) {
+    if (result.code !== 803) return res.status(response.status).json({ code: result.code })
+    const token = ltProtocol.tokenFromCookieString(cookie || '')
+    if (!token) return res.status(502).json({ code: 502 })
+    if (desktopAccount) {
+      const accepted = await desktopAccount.login(token, () => attempt === qrAttempt && !res.destroyed)
+      if (!accepted) return res.json({ code: 800 })
+      if (qrAttempt === attempt) qrAttempt = undefined
+      res.clearCookie('qqmusic_session', { path: '/api' })
+    } else {
+      const session = await resolver.lookup(token)
+      if (!session || generation !== accountGeneration) return res.json({ code: 800 })
+      setSessionCookie(res, token, session.expiresAt)
+    }
+    accountGeneration++
+    audioSources.clear()
+    return res.json({ code: 803 })
+  }
+  if (req.path === '/logout') {
+    accountGeneration++
+    res.clearCookie('qqmusic_session', { path: '/api' })
+    audioSources.clear()
+  }
+  if (response.status === 401) await desktopAccount?.check(req.accountAccess)
+  if (desktopAccount && req.accountAccess && generation !== accountGeneration)
+    return res.status(409).json({ code: 409 })
   if (req.path.startsWith('/getMusicPlay/') && response.ok) {
     const mid = req.path.split('/').at(-1)
     const entry = result.data?.playUrl?.[mid]
@@ -420,20 +497,13 @@ app.use('/api', async (req, res) => {
       entry.url = `/audio/${id}`
     }
   }
-  if (req.path === '/logout') audioSources.clear()
   if (req.path === '/login/refresh') {
     const rotation = result.data
     if (rotation?.rotated && generation === accountGeneration) {
-      res.cookie('qqmusic_session', rotation.token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/api',
-        expires: new Date(rotation.expiresAt),
-      })
+      setSessionCookie(res, rotation.token, rotation.expiresAt)
     }
     return res.status(response.status).json({ code: result.code })
   }
-  if (req.path === '/login/qr/check') return res.status(response.status).json({ code: result.code })
   res.status(response.status).json(result)
 })
 app.use('/api', (error, req, res, next) => {
@@ -442,9 +512,29 @@ app.use('/api', (error, req, res, next) => {
   if (error?.type === 'entity.parse.failed') return res.status(400).json({ code: 400, message: '請求格式不正確。' })
   res.status(502).json({ code: 502, message: '伺服器內部錯誤，請稍後重試。' })
 })
-export async function startServer({ directory, port, key, dev = false }) {
+export async function startServer({ directory, port, key, dev = false, accountStore, onAccountChange }) {
+  if (accountStore && !key) throw new Error('Desktop authentication required for the account store')
   desktopKey = key
-  env = { QQ_SESSION_SECRET: process.env.QQ_SESSION_SECRET || localKey(directory) }
+  const secrets = {
+    current: process.env.QQ_SESSION_SECRET || localKey(directory),
+    previous: process.env.QQ_SESSION_SECRET_PREVIOUS,
+  }
+  env = { QQ_SESSION_SECRET: secrets.current, QQ_SESSION_SECRET_PREVIOUS: secrets.previous }
+  resolver = ltProtocol.createResolver({ secrets })
+  qrAttempt = undefined
+  desktopAccount =
+    accountStore &&
+    createDesktopAccount({
+      store: accountStore,
+      secrets,
+      changed: (signedOut) => {
+        if (signedOut) {
+          accountGeneration++
+          audioSources.clear()
+        }
+        onAccountChange?.()
+      },
+    })
   if (dev) {
     const { createServer } = await import('vite')
     const vite = await createServer({
@@ -458,6 +548,10 @@ export async function startServer({ directory, port, key, dev = false }) {
     app.use(express.static(resolve(root, 'dist')))
   }
   const server = app.listen(port, '127.0.0.1')
+  if (desktopAccount) {
+    server.closeAccount = desktopAccount.close
+    server.once('close', desktopAccount.close)
+  }
   await once(server, 'listening')
   return server
 }

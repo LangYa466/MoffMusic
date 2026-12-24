@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, session, shell } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { createAccountStore } from './account-store.mjs'
 import { startServer } from './server.mjs'
 import { setupUpdates } from './updates.mjs'
 import { startMpris } from './mpris.mjs'
@@ -35,7 +36,12 @@ else {
     quitting = true
   })
   app.on('window-all-closed', () => app.quit())
-  app.on('will-quit', () => {
+  app.on('will-quit', (event) => {
+    const saving = server?.closeAccount?.()
+    if (saving) {
+      event.preventDefault()
+      void saving.then(() => app.quit())
+    }
     server?.close()
     server?.closeAllConnections()
   })
@@ -55,7 +61,15 @@ async function launch() {
   const portFile = join(directory, 'port')
   const port = existsSync(portFile) ? Number(readFileSync(portFile, 'utf8')) : 0
   const key = randomBytes(32).toString('hex')
-  server = await startServer({ directory, port, key })
+  server = await startServer({
+    directory,
+    port,
+    key,
+    accountStore: createAccountStore(directory, safeStorage),
+    onAccountChange: () => {
+      if (window && !window.isDestroyed()) window.webContents.send('account:changed')
+    },
+  })
   const address = server.address()
   if (!port) writeFileSync(portFile, String(address.port), { mode: 0o600 })
   const origin = `http://127.0.0.1:${address.port}`

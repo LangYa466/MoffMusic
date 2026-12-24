@@ -1,6 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('roomActive', (active) => ipcRenderer.send('room:active', active))
+contextBridge.exposeInMainWorld('onAccountChanged', (callback) => {
+  const receive = () => callback()
+  ipcRenderer.on('account:changed', receive)
+  return () => {
+    ipcRenderer.removeListener('account:changed', receive)
+  }
+})
 
 if (process.platform === 'linux' && process.argv.includes('--moff-mpris')) {
   contextBridge.exposeInMainWorld('linuxPlayer', {

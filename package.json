@@ -28,7 +28,7 @@
     "start": "node server.mjs",
     "build": "tsc --noEmit && vite build",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "test:browser": "node tests/room.mjs && node tests/browser.mjs && node tests/settings.mjs"
+    "test:browser": "node tests/login.mjs && node tests/room.mjs && node tests/browser.mjs && node tests/settings.mjs"
   },
   "dependencies": {
     "@applemusic-like-lyrics/core": "0.7.2",

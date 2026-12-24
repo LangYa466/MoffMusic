@@ -116,7 +116,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message))
   await page.locator('.welcome .close').click()
   const origin = new URL(page.url()).origin
-  // A deliberately invalid value exercises the cookie lifecycle without a QQ account.
+  // An invalid legacy cookie must not survive the migration or sign anybody in.
   await page.context().addCookies([
     {
       name: 'qqmusic_session',
@@ -200,8 +200,10 @@ try {
   await reopened.locator('.preferences-link').waitFor()
   assert.equal(new URL(reopened.url()).origin, origin)
   assert.equal(await reopened.locator('.welcome').count(), 0)
+  if (!(await reopened.locator('aside').isVisible())) await reopened.locator('.menu').click()
+  await reopened.locator('.account').getByText('登入 QQ 音樂').waitFor()
   const retained = await reopened.context().cookies(origin + '/api/login/status')
-  assert.ok(retained.some((c) => c.name === 'qqmusic_session' && c.httpOnly))
+  assert.ok(!retained.some((c) => c.name === 'qqmusic_session'))
   const status = await reopened.evaluate(
     async () => (await fetch('/api/logout', { headers: { 'X-Moff': '1' } })).status,
   )
@@ -212,7 +214,7 @@ try {
   await afterLogout.locator('.preferences-link').waitFor()
   const loggedOut = await afterLogout.context().cookies(origin + '/api/login/status')
   assert.ok(!loggedOut.some((c) => c.name === 'qqmusic_session'))
-  console.log('Persistent profile, HttpOnly cookie storage, logout and media state reset passed')
+  console.log('Persistent profile, expired login cleanup, logout and media state reset passed')
 } finally {
   await app?.close()
   rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
