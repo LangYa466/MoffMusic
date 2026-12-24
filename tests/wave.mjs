@@ -16,3 +16,16 @@ export function wave(seconds) {
   for (let i = 0; i < size; i += 2) data.writeInt16LE(Math.round(500 * Math.sin(i * 0.13)), 44 + i)
   return data
 }
+
+export function serveWave(route, audio) {
+  const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range)
+  if (!range) return route.fulfill({ contentType: 'audio/wav', body: audio })
+  const start = Number(range[1])
+  const end = Math.min(Number(range[2] || audio.length - 1), audio.length - 1)
+  return route.fulfill({
+    status: 206,
+    headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${audio.length}` },
+    contentType: 'audio/wav',
+    body: audio.subarray(start, end + 1),
+  })
+}

@@ -1,14 +1,14 @@
 import { ChevronDown, Maximize2, Volume2, VolumeX, X } from 'lucide-react'
 import { Suspense, useEffect, useRef, type ReactNode } from 'react'
 import { time, type Song } from './catalog'
-import { SyncedLines } from './features'
+import { FluidArtwork, SyncedLines } from './features'
 import { Glyph } from './icons'
 import { useRoom } from './listen'
 import { cycle, play, seek, setShuffle, skip, toggle, usePlayer, volume } from './player'
 import { Artists, Cover, Feedback, Like, link, TrackList } from './shared'
 import { useText } from './language'
 import { SoundButton, useSettings } from './settings'
-import { usePreferences } from './preferences'
+import { useMotion, usePreferences } from './preferences'
 
 const desktop = matchMedia('(min-width: 1000px)')
 function showPane(kind: 'lyrics' | 'queue') {
@@ -150,15 +150,22 @@ function Lines({ track }: { track: Song }) {
 export function LyricsPage({ track }: { track: Song }) {
   const tr = useText()
   const artwork = usePreferences((s) => s.artwork)
+  const reduced = useMotion((s) => s.reduced)
   const playing = usePlayer((s) => s.playing)
   const showLyrics = usePlayer((s) => s.panel === 'lyrics')
   return (
     <Modal className={'stage' + (showLyrics ? '' : ' cover-view')} name={tr(showLyrics ? '歌詞' : '播放中')}>
-      {artwork && track.album.cover && (
-        <div className="ambient" aria-hidden="true">
-          <img key={track.album.cover} src={track.album.cover} alt="" />
-        </div>
-      )}
+      {artwork &&
+        track.album.cover &&
+        (reduced ? (
+          <div className="ambient" aria-hidden="true">
+            <img key={track.album.cover} src={track.album.cover} alt="" />
+          </div>
+        ) : (
+          <Suspense fallback={null}>
+            <FluidArtwork key={track.album.cover} />
+          </Suspense>
+        ))}
       <button
         className="close"
         title={tr(showLyrics ? '收起歌詞' : '收起播放器')}
@@ -243,6 +250,7 @@ export function QueuePanel() {
 export function SidePlayer() {
   const tr = useText()
   const rail = usePlayer((s) => s.rail)
+  const covered = usePlayer((s) => s.panel === 'lyrics' || s.panel === 'now')
   const track = usePlayer((s) => s.tracks[s.index])
   useEffect(() => {
     function resize() {
@@ -270,7 +278,7 @@ export function SidePlayer() {
                 <X size={19} />
               </button>
             </div>
-            <Lines track={track} />
+            {!covered && <Lines track={track} />}
           </>
         )
       )}

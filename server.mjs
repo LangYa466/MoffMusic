@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import express from 'express'
 import { catalogPage, catalogSearch } from './catalog-requests.mjs'
+import { albumArtwork, amllLyrics, amllSearch } from './lyric-requests.mjs'
 import {
   InvitationError,
   isInviteUrl,
@@ -270,6 +271,7 @@ app.use((req, res, next) => {
   next()
 })
 app.use('/opencc', express.static(resolve(dirname(require.resolve('opencc-wasm')), '../data'), { maxAge: '1d' }))
+app.get('/artwork/:mid', albumArtwork)
 
 const defaultStreamHost = 'dl.stream.qqmusic.qq.com'
 const preferredStreamHost = 'sjy6.stream.qqmusic.qq.com'
@@ -378,6 +380,8 @@ app.get('/api/search', async (req, res) => {
   if (!res.destroyed) res.status(result.status).set(result.headers).json(result.body)
 })
 app.get('/api/catalog/:kind/:id', catalogPage)
+app.get('/api/lyrics/amll', amllLyrics)
+app.get('/api/lyrics/search', amllSearch)
 app.post('/api/listen/resolve', resolveListenLink)
 app.post('/api/listen/invite', listenInvite)
 app.post('/api/listen/:action', listenTogether)

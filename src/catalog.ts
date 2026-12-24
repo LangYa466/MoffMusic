@@ -4,13 +4,14 @@ export type Song = {
   id: number
   mid: string
   mediaMid?: string
+  isrc?: string
   name: string
   album: Album
   artists: Artist[]
   duration: number
   subtitle: string
   published: string
-  local?: { src: string; lyric: string }
+  local?: { src: string; lyric: string; sidecars?: File[] }
 }
 export type Playlist = { id: string; name: string; cover: string; count?: number; owner: string; own: boolean }
 export type Group = 'daily' | 'guess' | 'radar'
@@ -75,6 +76,7 @@ export function song(raw: Raw): Song {
     mid: t.mid || t.songmid || t.songMid,
     id: Number(t.id || t.songid || t.songId),
     mediaMid: t.file?.media_mid || t.file?.mediaMid || t.media_mid || t.mediaMid || t.strMediaMid,
+    isrc: typeof t.isrc === 'string' ? t.isrc.replaceAll('-', '').toUpperCase() : undefined,
     name: text(t.songname || t.title || t.name),
     artists: artists(t),
     album: record,
@@ -151,6 +153,8 @@ export async function api(
     signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   })
   if (response.status === 401) throw new LoginRequired()
+  if (path.startsWith('/lyrics/') && !response.ok)
+    throw new Error(response.status === 404 ? '這份歌詞已下架，請重新搜尋。' : '無法連線至 AMLL 歌詞庫，請稍後再試。')
   if (path === '/user/song/like' && response.status === 400) {
     throw new Error('QQ 音樂無法核對歌曲資料，請重新搜尋這首歌再試。')
   }

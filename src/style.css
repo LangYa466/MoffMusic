@@ -901,8 +901,7 @@ dialog::backdrop {
   flex-direction: column;
   overflow: hidden;
 }
-.rail .synced,
-.rail .plain {
+.rail .synced {
   height: auto;
   flex: 1;
   min-height: 0;
@@ -968,6 +967,16 @@ dialog.queue .line {
 .stage.cover-view[open] {
   grid-template-columns: 1fr;
   padding: 0 10vw;
+}
+.fluid-artwork {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  filter: brightness(0.72);
+}
+.fluid-artwork canvas {
+  display: block;
 }
 .ambient {
   position: absolute;
@@ -1093,8 +1102,9 @@ dialog.queue .line {
   height: 42px;
   border-radius: 12px;
 }
-.synced,
-.plain {
+.synced {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   height: 100dvh;
   position: relative;
@@ -1106,18 +1116,133 @@ dialog.queue .line {
 }
 .synced .amll {
   width: 100%;
-  height: 100%;
+  min-height: 0;
+  flex: 1;
   font-size: inherit;
   --amll-lp-font-size: calc(var(--line-size) * var(--lyric-scale));
 }
-.synced > button {
-  position: absolute;
-  bottom: 25px;
-  right: 0;
-  background: #ffffff26;
+.lyric-credits {
+  font-size: 0.56em;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.lyric-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-block: 6px max(18px, env(safe-area-inset-bottom));
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: normal;
+}
+.lyric-tools button {
+  min-height: 36px;
+  padding-inline: 12px;
+  background: var(--selection);
+  border-radius: 18px;
+}
+.stage .lyric-tools button {
+  background: #ffffff18;
+}
+.lyric-tools [aria-pressed='true'] {
+  color: var(--berry);
+}
+.stage .lyric-tools [aria-pressed='true'] {
+  color: #272329;
+  background: white;
+}
+.synced > .feedback {
+  margin-block: auto;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.lyric-picker {
+  width: min(480px, calc(100vw - 24px));
+  max-width: none;
+  max-height: min(670px, 92dvh);
+  padding: 20px;
+  color: var(--ink);
+}
+.lyric-picker[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.lyric-picker header,
+.lyric-picker form,
+.lyric-defaults {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.lyric-picker h2,
+.lyric-picker p {
+  margin: 0;
+}
+.lyric-picker header button {
+  border-radius: 50%;
+  background: var(--shelf);
+}
+.lyric-picker .search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  padding: 10px 14px;
+}
+.lyric-picker p {
+  color: var(--muted);
+  font-size: 14px;
+}
+.lyric-picker [role='alert'] {
+  color: var(--berry);
+}
+.lyric-results {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 72px;
+  padding: 4px;
+  margin: -4px;
+}
+.lyric-results > button:not(.more) {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  padding: 10px 12px;
+}
+.lyric-results span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lyric-defaults {
+  justify-content: flex-start;
+  padding-top: 12px;
+  border-top: 1px solid var(--separator);
+  font-size: 14px;
+}
+.lyric-picker [aria-pressed='true'] {
+  background: var(--shelf);
+  color: var(--berry);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lyric-picker [aria-pressed='false']:hover {
+    background: var(--hover);
+  }
+}
+@media (pointer: coarse) {
+  .lyric-picker input {
+    font-size: 16px;
+  }
+  .lyric-tools button {
+    min-height: 44px;
+    border-radius: 22px;
+  }
 }
 .plain {
-  height: auto;
+  margin-block: auto;
   max-height: 80dvh;
   overflow: auto;
   white-space: pre-line;
@@ -1424,9 +1549,7 @@ dialog.queue .line {
     padding: 0;
     margin: 12px 0 20px;
   }
-  .synced,
-  .plain,
-  .stage .feedback {
+  .synced {
     flex: 1;
     min-height: 0;
     --line-size: 29px;
@@ -1458,8 +1581,8 @@ dialog.queue .line {
     padding: 7px 10px;
     max-width: 40vw;
   }
-  .synced > button {
-    bottom: 10px;
+  .lyric-tools {
+    padding-block: 4px;
   }
   dialog.queue {
     height: 85dvh;

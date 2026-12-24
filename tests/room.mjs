@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright'
-import { wave } from './wave.mjs'
+import { serveWave, wave } from './wave.mjs'
 
 const base = process.env.MOFF_URL || 'http://127.0.0.1:5173'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--mute-audio'] })
@@ -78,18 +78,7 @@ async function client(host) {
   page.setDefaultTimeout(5000)
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('https://**/*', (route) => route.abort())
-  await page.route('**/room.wav', (route) => {
-    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range)
-    if (!range) return route.fulfill({ contentType: 'audio/wav', body: audio })
-    const start = Number(range[1])
-    const end = Math.min(Number(range[2] || audio.length - 1), audio.length - 1)
-    return route.fulfill({
-      status: 206,
-      headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${audio.length}` },
-      contentType: 'audio/wav',
-      body: audio.subarray(start, end + 1),
-    })
-  })
+  await page.route('**/room.wav', (route) => serveWave(route, audio))
   await page.route('**/api/**', async (route) => {
     const request = route.request()
     const { pathname: path, searchParams } = new URL(request.url())

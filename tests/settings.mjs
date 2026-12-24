@@ -145,9 +145,10 @@ try {
     { name: '音乐与软件.wav', mimeType: 'audio/wav', buffer: wav },
     { name: '音乐与软件.lrc', mimeType: 'text/plain', buffer: Buffer.from('[00:00]音乐与软件\n[00:04]听见风声') },
   ])
-  await page.locator('footer').getByText('音樂與軟體').waitFor()
+  await page.locator('footer').getByText('音樂與軟件').waitFor()
+  assert.equal(await page.evaluate(() => navigator.mediaSession.metadata.title), '音樂與軟件')
   await page.locator('footer').getByTitle('播放中', { exact: true }).click()
-  await page.locator('.amll').getByText('音樂與軟體').first().waitFor()
+  await page.locator('.amll').getByText('音樂與軟件').first().waitFor()
   const size = await page
     .locator('.synced .amll-lyric-player')
     .evaluate((el) => parseFloat(getComputedStyle(el).fontSize))

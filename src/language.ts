@@ -4,7 +4,7 @@ import { create } from 'zustand'
 
 export type Language = 'zh-TW' | 'zh-CN'
 type Convert = (value: string) => string
-const configs = { 'zh-TW': 's2twp', 'zh-CN': 'tw2sp' }
+const configs = { 'zh-TW': 's2tw', 'zh-CN': 'tw2s' }
 const converters = new Map<Language, Convert>()
 const loaded = new Set<string>()
 let runtime: Promise<OpenCCModule> | undefined

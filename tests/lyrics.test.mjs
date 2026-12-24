@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseLyrics } from '../src/lyrics.ts'
+import { displayLines, lyrics, parseLyrics } from '../src/lyrics.ts'
 
 test('QQ translation placeholders preserve the positions of rounded lines', () => {
   const translation = Buffer.from('[00:01]//\n[00:05]重複').toString('base64')
@@ -42,4 +42,105 @@ test('invalid auxiliary data cannot hide the original lyric', () => {
   const lines = parseLyrics('[00:02]a', { invalid: true }, 4, 'YWJ==')
   assert.equal(lines[0].words[0].word, 'a')
   assert.equal(lines[0].romanLyric, '')
+})
+
+test('invalid cue times cannot break valid lines and a final unbounded cue follows the offset', () => {
+  const plain = parseLyrics(`[${'9'.repeat(350)}:00]invalid\n[00:04]valid`, '', Infinity)
+  assert.deepEqual(
+    plain.map((line) => [line.startTime, line.endTime]),
+    [[4000, 9000]],
+  )
+  const enhanced = parseLyrics('[offset:250]\n[00:01]A[00:02]B[00:03]\n[00:04]C')
+  assert.deepEqual(
+    enhanced.map((line) => [line.startTime, line.endTime]),
+    [
+      [750, 2750],
+      [3750, 8750],
+    ],
+  )
+})
+
+test('word formats retain syllables, pauses, offsets and translations without inferring word timing from plain LRC', () => {
+  for (const input of [
+    '[1000,1500]甲(1000,300)乙(1600,900)',
+    '[1000,1500](1000,300,0)甲(1600,900,0)乙',
+    '[0]甲(1000,300)乙(1600,900)',
+    '[00:01.00]<00:01.00>甲<00:01.30><00:01.60>乙<00:02.50>',
+    '[offset:300]\n[00:01.30]甲[00:01.60][00:01.90]乙[00:02.80]',
+  ]) {
+    const [line] = parseLyrics(input, '[00:01]AB', 20)
+    assert.deepEqual(
+      line.words.map((w) => [w.word, w.startTime, w.endTime]),
+      [
+        ['甲', 1000, 1300],
+        ['乙', 1600, 2500],
+      ],
+      input,
+    )
+    assert.equal(line.translatedLyric, 'AB')
+  }
+  assert.deepEqual(parseLyrics('[00:01]甲乙', '', 3)[0].words, [{ word: '甲乙', startTime: 1000, endTime: 3000 }])
+})
+
+test('conversion sees adjacent syllables and preserves Unicode boundaries and source times across playback speeds', () => {
+  const lines = parseLyrics('[1200,1800]头(1200,500)发(1700,500)𠮷(2200,800)')
+  lines[0].words[0].romanWord = 'tou'
+  lines[0].translatedLyric = '软件'
+  lines[0].romanLyric = 'test'
+  const convert = (text) => text.replace('头发', '頭髮').replace('软件', '軟件')
+  const [display] = displayLines(lines, convert, 2, true, false)
+  assert.deepEqual(
+    display.words.map((w) => [w.word, w.startTime, w.endTime]),
+    [
+      ['頭', 600, 850],
+      ['髮', 850, 1100],
+      ['𠮷', 1100, 1500],
+    ],
+  )
+  assert.equal(display.translatedLyric, '軟件')
+  assert.equal(display.romanLyric, '')
+  assert.equal(display.words[0].romanWord, '')
+  const [original] = displayLines(lines, (s) => s, 1, false, true)
+  assert.equal(original.words[0].romanWord, 'tou')
+  assert.equal(original.words[1].word, '发')
+  assert.equal(original.translatedLyric, '')
+  assert.equal(original.endTime, 3000)
+})
+
+test('local lyrics stay offline even when the first sidecar is unusable', async (t) => {
+  const network = t.mock.method(globalThis, 'fetch', () => {
+    throw new Error('unexpected request')
+  })
+  const local = { lyric: 'embedded', sidecars: [new File(['invalid'], 'a.ttml'), new File(['[00:01]local'], 'a.lrc')] }
+  const sheet = await lyrics({ mid: 'blob:local', local }, new AbortController().signal)
+  assert.equal(sheet.lines[0].words[0].word, 'local')
+  assert.equal(network.mock.callCount(), 0)
+})
+
+test('missing or malformed AMLL data falls back to QQ but aborted lookups never start the next request', async (t) => {
+  globalThis.location = { origin: 'http://localhost:5173' }
+  t.after(() => {
+    delete globalThis.location
+  })
+  const track = { mid: 'TrackMid', mediaMid: 'FileMid', duration: 5 }
+  let fallback = 0
+  const request = new AbortController()
+  const attempts = [null, 'malformed']
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.pathname === '/api/lyrics/amll') {
+      assert.equal(url.searchParams.get('mid'), 'TrackMid')
+      if (!attempts.length) request.abort()
+      return Response.json({ ttml: attempts.shift() })
+    }
+    assert.equal(url.pathname, '/api/getLyric')
+    fallback++
+    return Response.json({ response: { lyric: '[00:00]local fallback', trans: '[00:00]翻譯' } })
+  })
+  for (let i = 0; i < 2; i++) {
+    const sheet = await lyrics(track, request.signal)
+    assert.equal(sheet.source, 'QQ 音樂')
+    assert.equal(sheet.lines[0].translatedLyric, '翻譯')
+  }
+  await assert.rejects(lyrics(track, request.signal), { name: 'AbortError' })
+  assert.equal(fallback, 2)
 })

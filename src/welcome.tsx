@@ -132,7 +132,7 @@ export function Welcome() {
               <FolderOpen />
               <span>
                 {tr('開啟本機音樂')}
-                <small>{tr('選取音檔與同名 LRC 歌詞，無需登入或上傳。')}</small>
+                <small>{tr('選取音檔與同名的 TTML、LRC 等歌詞檔，無需登入或上傳。')}</small>
               </span>
               <ChevronRight />
             </button>

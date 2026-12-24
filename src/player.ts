@@ -17,6 +17,7 @@ export const usePlayer = create<
     error: string
     notice: string
     position: number
+    rate: number
     duration: number
     volume: number
     panel: 'lyrics' | 'now' | 'queue' | 'login' | 'room' | ''
@@ -36,6 +37,7 @@ export const usePlayer = create<
   loading: false,
   error: '',
   position: 0,
+  rate: 1,
   duration: 0,
   volume: audio.volume,
   panel: '',
@@ -51,8 +53,32 @@ export function watchRoom(listener: RoomListener, skip: NonNullable<typeof roomS
   roomListener = listener
   roomSkip = skip
 }
+export function playbackPosition() {
+  return audio.readyState ? audio.currentTime : state().position
+}
+
+// Small forward seeks are indistinguishable from clock jitter to the lyric renderer.
+export function watchPlaybackTime(push: (position: number, seeked: boolean) => void) {
+  let frame: number
+  let seeked = true
+  function markSeek() {
+    seeked = true
+  }
+  function tick() {
+    push(playbackPosition(), seeked)
+    seeked = false
+    frame = requestAnimationFrame(tick)
+  }
+  audio.addEventListener('seeked', markSeek)
+  tick()
+  return () => {
+    audio.removeEventListener('seeked', markSeek)
+    cancelAnimationFrame(frame)
+  }
+}
+
 function report(action: RoomReport) {
-  return roomListener?.(action, audio.readyState ? audio.currentTime : state().position)
+  return roomListener?.(action, playbackPosition())
 }
 type RoomTarget = { playing: boolean; position: () => number }
 let target: RoomTarget | undefined
@@ -89,6 +115,7 @@ function playbackSettings() {
   audio.defaultPlaybackRate = roomActive ? 1 : speed
   audio.playbackRate = audio.defaultPlaybackRate
   audio.preservesPitch = pitch
+  if (state().rate !== audio.playbackRate) update({ rate: audio.playbackRate })
 }
 
 function mediaInfo() {
@@ -159,7 +186,7 @@ audio.onplaying = () => {
 }
 audio.onpause = () => {
   if (!audio.paused) return
-  update({ playing: false })
+  update({ playing: false, position: playbackPosition() })
 }
 audio.onended = () => {
   if (!audio.ended || target?.playing === false) return
@@ -336,7 +363,7 @@ function pause() {
   startPosition = undefined
   loginResume = false
   audio.pause()
-  update({ loading: false, playing: false })
+  update({ loading: false, playing: false, position: playbackPosition() })
 }
 
 /** Stop outstanding room work without interrupting an already playing song on leave. */
@@ -599,7 +626,7 @@ usePlayer.subscribe((next, prev) => {
 })
 audio.onseeked = () => syncTransport({ seeked: true })
 audio.onwaiting = () => {
-  if (!audio.paused) update({ playing: false })
+  if (!audio.paused) update({ playing: false, position: playbackPosition() })
 }
 window.linuxPlayer?.listen(command)
 if ('mediaSession' in navigator) {

@@ -22,6 +22,8 @@ import './settings.css'
 const cache = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } },
 })
+// Remember only the selected version after an inactive lyric sheet is evicted.
+cache.setQueryDefaults(['lyric-choice'], { gcTime: Infinity })
 const channels = { qqmusic: 'QQ 音樂', qq: 'QQ', wechat: '微信' }
 function Login({ fromRoom }: { fromRoom: boolean }) {
   const tr = useText()
@@ -259,7 +261,7 @@ function App() {
         e.altKey ||
         useSettings.getState().tab ||
         useGuide.getState().open ||
-        document.querySelector('.update-notice[open],:popover-open')
+        document.querySelector('.update-notice[open],.lyric-picker[open],:popover-open')
       )
         return
       if (e.key === 'Escape' && !usePlayer.getState().panel) usePlayer.setState({ rail: '' })

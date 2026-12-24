@@ -134,7 +134,13 @@ async function launch() {
     if (new URL(url).origin !== origin) event.preventDefault()
   })
   contents.setWindowOpenHandler(({ url }) => {
-    if (url === project || url.startsWith(project + '/')) void shell.openExternal(url)
+    if (
+      url === project ||
+      url.startsWith(project + '/') ||
+      url === 'https://amllhub.bikonoo.com/' ||
+      url === 'https://amll-ttml-tool.stevexmh.net/'
+    )
+      void shell.openExternal(url)
     return { action: 'deny' }
   })
   if (!offscreen) window.once('ready-to-show', raise)

@@ -20,10 +20,16 @@ MoffMusic 是支援本機音樂與 QQ 音樂的非官方桌面播放器。
 ![MoffMusic 深色首頁、浮動播放列與右側同步歌詞](media/home.webp)
 
 - 搜尋歌曲、專輯與歌手，瀏覽個人歌單和每日推薦。
-- 同步歌詞、翻譯、點行跳轉與全螢幕播放。
+- 側欄與全螢幕支援逐字歌詞、翻譯、音譯、對唱、和聲與點行跳轉。繁簡轉換保留原用詞。
 - 八段等化器、變速播放、睡眠計時。
 - 系統媒體控制：Windows SMTC、Linux MPRIS、macOS「播放中」。
 - 🇹🇼 臺灣繁中與 🇨🇳 簡中即時切換，支援深淺色主題。
+
+### 歌詞來源
+
+QQ 音樂優先以歌曲 MID 或 ISRC 查詢 [AMLL TTML 歌詞庫](https://github.com/amll-dev/amll-ttml-db)，未收錄時沿用 QQ 歌詞。按歌詞下方的放大鏡可搜尋其他平台收錄的版本，或切回原詞。手選版本在本次使用期間保留，登出或關閉程式後重設。只有逐行時間的歌詞會逐行顯示。
+
+本機音檔可一起選取同名的 TTML、QRC、YRC、LYS、ESLRC、SPL 或 LRC 文字檔，優先使用 TTML，再回到內嵌歌詞。音檔和歌詞檔不會上傳；手動搜尋時才會送出輸入的關鍵字。
 
 ## 功能演示
 
@@ -58,6 +64,7 @@ MoffMusic 是支援本機音樂與 QQ 音樂的非官方桌面播放器。
 特別感謝 [amtoaer/Lyrune](https://github.com/amtoaer/lyrune) 分享 QQ 音樂客戶端的實作，讓我們能對照[分類搜尋](https://github.com/amtoaer/lyrune/blob/3de187db3af3381783b1eeb5b80eb002909b5fcc/crates/lyrune-api/src/client/search.rs)、收藏、歌單分頁、歌手與專輯的請求格式。
 
 - [QQ Music API](https://github.com/yakult-green-tea/qq-music-api) — QQ 音樂登入、曲庫與播放服務。
-- [AMLL](https://github.com/amll-dev/applemusic-like-lyrics) — 同步歌詞渲染與動態效果。
+- [AMLL](https://github.com/amll-dev/applemusic-like-lyrics) — 歌詞解析、逐字渲染與動態封面背景。
+- [AMLL TTML API](https://github.com/amll-dev/amll-ttml-api)、[AMLL Hub](https://github.com/amll-dev/amll-hub) 與 [TTML Tool](https://github.com/amll-dev/amll-ttml-tool) — 歌詞查詢、鏡像與製作工具。
 - [OpenCC](https://github.com/BYVoid/OpenCC) 與 [opencc-wasm](https://github.com/frankslin/OpenCC/tree/opencc-wasm-develop/wasm-lib) — 本機繁簡轉換。
 - [Electron](https://github.com/electron/electron)、[electron-builder](https://github.com/electron-userland/electron-builder) 與 [mpris-service](https://github.com/JellyBrick/mpris-service) — 桌面整合、發行與 Linux 媒體控制。

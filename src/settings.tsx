@@ -272,8 +272,18 @@ function LyricsSettings() {
       />
       <small>{tr('正值讓歌詞提早顯示，負值讓歌詞延後顯示。')}</small>
       <Switch label="顯示翻譯" checked={p.translation} change={(translation) => configure({ translation })} />
+      <Switch label="顯示音譯" checked={p.romanization} change={(romanization) => configure({ romanization })} />
       <Switch label="柔化非目前行" checked={p.lyricBlur} change={(lyricBlur) => configure({ lyricBlur })} />
       <Switch label="使用封面背景" checked={p.artwork} change={(artwork) => configure({ artwork })} />
+      <small>{tr('優先使用 AMLL 逐字歌詞，未收錄時顯示 QQ 音樂歌詞。按歌詞下方的搜尋按鈕可改選版本。')}</small>
+      <div className="about-links">
+        <a href="https://amllhub.bikonoo.com/" target="_blank" rel="noreferrer">
+          AMLL Hub
+        </a>
+        <a href="https://amll-ttml-tool.stevexmh.net/" target="_blank" rel="noreferrer">
+          {tr('製作逐字歌詞')}
+        </a>
+      </div>
     </>
   )
 }
@@ -402,7 +412,7 @@ function Appearance() {
     <>
       <ThemePicker />
       <LanguagePicker />
-      <small>{tr('OpenCC 在本機轉換介面、歌曲資料與歌詞，不會修改音樂檔。')}</small>
+      <small>{tr('OpenCC 只轉換繁簡字形，保留原本用詞，不會修改音樂檔。')}</small>
       <Switch label="緊湊歌曲列表" checked={p.compact} change={(compact) => configure({ compact })} />
       <Switch label="減少動態效果" checked={p.reduced} change={(reduced) => configure({ reduced })} />
       <small>{tr('系統已開啟減少動態效果時，播放器會自動套用。')}</small>
@@ -441,7 +451,15 @@ export function Settings({ tab }: { tab: Tab }) {
       sleepAfter(0)
     }
     if (tab === 'lyrics')
-      configure({ lyricSize: 100, lyricAlign: 38, lyricOffset: 0, lyricBlur: true, translation: true, artwork: true })
+      configure({
+        lyricSize: 100,
+        lyricAlign: 38,
+        lyricOffset: 0,
+        lyricBlur: true,
+        translation: true,
+        romanization: true,
+        artwork: true,
+      })
     if (tab === 'appearance') {
       configure({ reduced: false, compact: false })
       useTheme.setState({ theme: 'system' })

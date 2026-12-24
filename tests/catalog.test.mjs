@@ -32,6 +32,89 @@ async function catalogServer(t) {
   return { origin, directory }
 }
 
+test('AMLL lookup uses the song MID, then ISRC on misses, and the TTML mirror on outages', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  const calls = []
+  const ttml = '<tt><body><p begin="0s" end="1s">Test</p></body></tt>'
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const upstream = new URL(url)
+    calls.push(upstream.host + upstream.pathname + upstream.search)
+    assert.equal(new Headers(init.headers).has('cookie'), false)
+    if (upstream.host === 'api.amllhub.bikonoo.com') return new Response(ttml)
+    if (upstream.searchParams.has('isrc'))
+      return Response.json({ status: 200, data: { isrcs: ['TWXYZ2600001'], lyrics: ttml } })
+    if (upstream.searchParams.get('qqMusicId') === 'found')
+      return Response.json({ status: 200, data: { qqMusicIds: ['found'], lyrics: ttml } })
+    return new Response(null, { status: upstream.searchParams.get('qqMusicId') === 'missing' ? 404 : 502 })
+  })
+  const path = '/lyrics/amll'
+  assert.equal((await api(path, { mid: 'found' })).ttml, ttml)
+  assert.equal((await api(path, { mid: 'missing' })).ttml, null)
+  assert.equal((await api(path, { mid: 'missing', isrc: 'TWXYZ2600001' })).ttml, ttml)
+  assert.equal((await api(path, { mid: 'offline' })).ttml, ttml)
+  await assert.rejects(api(path, { mid: 'not a MID' }))
+  assert.deepEqual(calls, [
+    'api.amll.dev/v1/lyrics/get?qqMusicId=found',
+    'api.amll.dev/v1/lyrics/get?qqMusicId=missing',
+    'api.amll.dev/v1/lyrics/get?qqMusicId=missing',
+    'api.amll.dev/v1/lyrics/get?isrc=TWXYZ2600001',
+    'api.amll.dev/v1/lyrics/get?qqMusicId=offline',
+    'api.amllhub.bikonoo.com/api/v1/lyrics/qq-lyrics/offline.ttml',
+  ])
+})
+
+test('an incomplete mirror cannot hide the original TTML file or substitute a different recording', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  const original = '<tt><body><p begin="1s" end="4s">A</p></body></tt>'
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const upstream = new URL(url)
+    if (upstream.host === 'api.amll.dev')
+      return Response.json({ status: 200, data: { qqMusicIds: 'SimilarMID', lyrics: '<tt>Other</tt>' } })
+    if (upstream.host === 'api.amllhub.bikonoo.com') return new Response(null, { status: 404 })
+    assert.equal(
+      upstream.href,
+      'https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/qq-lyrics/MID.ttml',
+    )
+    return new Response(original)
+  })
+  assert.equal((await api('/lyrics/amll', { mid: 'MID' })).ttml, original)
+})
+
+test('lyric picker preserves the recording, credits and pagination and rejects mismatched versions', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const { searchParams } = new URL(url)
+    if (searchParams.has('id')) return Response.json({ status: 200, data: { id: 23, lyrics: '<tt></tt>' } })
+    assert.equal(searchParams.get('q'), '甲 & 乙')
+    assert.equal(searchParams.get('page'), '2')
+    return Response.json({
+      status: 200,
+      data: {
+        items: [
+          { id: 23, musicNames: ['題名'], artistNames: ['A', 'B'], albumNames: ['Album'], authorUsernames: ['Author'] },
+          { id: 24, musicNames: [null, '副題'], artistNames: 'invalid', albumNames: [{}] },
+        ],
+        pagination: { hasMore: true },
+      },
+    })
+  })
+  assert.deepEqual(await api('/lyrics/search', { q: '甲 & 乙', page: 2 }), {
+    items: [
+      { id: 23, title: '題名', artists: 'A、B', album: 'Album', authors: 'Author' },
+      { id: 24, title: '副題', artists: '', album: '', authors: '' },
+    ],
+    more: true,
+  })
+  await assert.rejects(api('/lyrics/amll', { id: 24 }))
+  await assert.rejects(api('/lyrics/search', { q: ' ' }))
+})
+
 test('room IDs resolve the exact recording and media file without a placeholder MID', async (t) => {
   const { origin } = await catalogServer(t)
   const local = globalThis.fetch

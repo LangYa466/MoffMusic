@@ -13,6 +13,7 @@ export const defaults = {
   lyricOffset: 0,
   lyricBlur: true,
   translation: true,
+  romanization: true,
   reduced: false,
   compact: false,
   artwork: true,

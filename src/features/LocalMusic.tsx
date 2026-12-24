@@ -1,5 +1,5 @@
 import { FolderOpen, Trash2 } from 'lucide-react'
-import { parseBlob, selectCover } from 'music-metadata'
+import { parseBlob, selectCover, TimestampFormat } from 'music-metadata'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { Song } from '../catalog'
@@ -8,10 +8,22 @@ import { useText } from '../language'
 import { TrackSection } from '../shared'
 
 const basename = (file: File) => file.name.replace(/\.[^.]+$/, '')
+const formats = ['ttml', 'qrc', 'yrc', 'lys', 'eslrc', 'spl', 'lrc']
+const formatIndex = (file: File) => formats.indexOf(file.name.split('.').at(-1)!.toLowerCase())
 
-async function readSong(file: File, sidecar?: File): Promise<Song> {
+async function readSong(file: File, sidecars?: File[]): Promise<Song> {
   const { common, format } = await parseBlob(file)
-  const lyric = (await sidecar?.text()) || common.lyrics?.[0]?.text || ''
+  const synced = common.lyrics?.find(
+    (tag) => tag.timeStampFormat === TimestampFormat.milliseconds && tag.syncText.length,
+  )
+  const lyric = synced
+    ? synced.syncText
+        .map(({ timestamp, text }) => {
+          const ms = timestamp ?? 0
+          return `[${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3)}]${text}`
+        })
+        .join('\n')
+    : common.lyrics?.[0]?.text || ''
   const pic = selectCover(common.picture)
   const cover = pic ? URL.createObjectURL(new Blob([new Uint8Array(pic.data)], { type: pic.format })) : ''
   const src = URL.createObjectURL(file)
@@ -24,7 +36,7 @@ async function readSong(file: File, sidecar?: File): Promise<Song> {
     subtitle: '',
     duration: format.duration || 0,
     published: common.date || '',
-    local: { src, lyric },
+    local: { src, lyric, sidecars },
   }
 }
 
@@ -35,9 +47,18 @@ export default function LocalMusic() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   async function openFiles(selected: File[]) {
-    const sidecars = new Map(selected.filter((f) => /\.lrc$/i.test(f.name)).map((f) => [basename(f), f]))
-    const media = selected.filter((f) => f.type.startsWith('audio/') || /\.(mp3|flac|wav|ogg|m4a)$/i.test(f.name))
-    if (!media.length) return setMessage('請選擇音樂檔，可同時選取同名的 LRC 歌詞。')
+    const sidecars = new Map<string, File[]>()
+    const media: File[] = []
+    for (const file of selected) {
+      if (formatIndex(file) >= 0) {
+        const key = basename(file)
+        const files = sidecars.get(key)
+        if (files) files.push(file)
+        else sidecars.set(key, [file])
+      } else if (file.type.startsWith('audio/') || /\.(mp3|flac|wav|ogg|m4a)$/i.test(file.name)) media.push(file)
+    }
+    for (const files of sidecars.values()) if (files.length > 1) files.sort((a, b) => formatIndex(a) - formatIndex(b))
+    if (!media.length) return setMessage('請選擇音訊檔，可同時選取同名的歌詞檔。')
     enableAudio()
     setBusy(true)
     setMessage('')
@@ -71,6 +92,7 @@ export default function LocalMusic() {
       URL.revokeObjectURL(file.mid)
       if (file.album.cover) URL.revokeObjectURL(file.album.cover)
       cache.removeQueries({ queryKey: ['lyrics', file.mid] })
+      cache.removeQueries({ queryKey: ['lyric-choice', file.mid] })
     }
     usePlayer.setState({ files: [] })
     setMessage('')
@@ -85,7 +107,7 @@ export default function LocalMusic() {
           <input
             type="file"
             disabled={busy}
-            accept="audio/*,.lrc,.flac,.m4a"
+            accept={`audio/*,.flac,.m4a,.${formats.join(',.')}`}
             multiple
             onChange={(e) => {
               const selected = Array.from(e.target.files || [])
@@ -101,7 +123,7 @@ export default function LocalMusic() {
           </button>
         )}
       </div>
-      <p>{tr('可同時選取同名的 LRC 歌詞。檔案只在這個分頁使用，不會上傳或刪除原檔。')}</p>
+      <p>{tr('可同時選取同名的 TTML、LRC、ESLRC、QRC、YRC、LYS 或 SPL 歌詞。檔案只在本機讀取，不會上傳。')}</p>
       {message && <p role="alert">{tr(message)}</p>}
       {!!files.length && <TrackSection tracks={files} />}
     </>
