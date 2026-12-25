@@ -61,11 +61,22 @@ export function playbackPosition() {
 export function watchPlaybackTime(push: (position: number, seeked: boolean) => void) {
   let frame: number
   let seeked = true
+  let previousTime = performance.now()
+  let previousPosition = playbackPosition()
   function markSeek() {
     seeked = true
   }
   function tick() {
-    push(playbackPosition(), seeked)
+    const now = performance.now()
+    const position = playbackPosition()
+    // Word masks animate on the wall clock even if the media clock stalls.
+    const drift = ((position - previousPosition) * 1000) / audio.playbackRate - (now - previousTime)
+    if (seeked || Math.abs(drift) > 100) {
+      previousTime = now
+      previousPosition = position
+      seeked = true
+    }
+    push(position, seeked)
     seeked = false
     frame = requestAnimationFrame(tick)
   }

@@ -63,6 +63,8 @@ test('invalid cue times cannot break valid lines and a final unbounded cue follo
 test('word formats retain syllables, pauses, offsets and translations without inferring word timing from plain LRC', () => {
   for (const input of [
     '[1000,1500]甲(1000,300)乙(1600,900)',
+    '[offset: 300]\n[1300,1500]甲(1300,300)乙(1900,900)',
+    '[offset:-200]\n[800,1500](800,300,0)甲(1400,900,0)乙',
     '[1000,1500](1000,300,0)甲(1600,900,0)乙',
     '[0]甲(1000,300)乙(1600,900)',
     '[00:01.00]<00:01.00>甲<00:01.30><00:01.60>乙<00:02.50>',
@@ -143,4 +145,26 @@ test('missing or malformed AMLL data falls back to QQ but aborted lookups never 
   }
   await assert.rejects(lyrics(track, request.signal), { name: 'AbortError' })
   assert.equal(fallback, 2)
+})
+
+test('a stalled third-party lookup leaves the QQ fallback signal usable', async (t) => {
+  globalThis.location = { origin: 'http://localhost:5173' }
+  t.after(() => {
+    delete globalThis.location
+  })
+  const deadline = new AbortController()
+  let lookupSignal
+  t.mock.method(AbortSignal, 'timeout', (ms) => (ms === 4000 ? deadline.signal : new AbortController().signal))
+  t.mock.method(globalThis, 'fetch', async (url, { signal }) => {
+    if (url.pathname === '/api/lyrics/amll') {
+      lookupSignal = signal
+      deadline.abort(new DOMException('Timed out', 'TimeoutError'))
+      signal.throwIfAborted()
+    }
+    signal.throwIfAborted()
+    return Response.json({ response: { lyric: '[00:02]Original' } })
+  })
+  const sheet = await lyrics({ mid: 'Recording', duration: 8 }, new AbortController().signal)
+  assert.equal(lookupSignal.reason.name, 'TimeoutError')
+  assert.equal(sheet.lines[0].words[0].word, 'Original')
 })

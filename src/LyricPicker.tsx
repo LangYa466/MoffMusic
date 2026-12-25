@@ -94,7 +94,7 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
         <label className="search">
           <Search size={16} />
           <input
-            aria-label={tr('搜尋 AMLL 歌詞庫')}
+            aria-label={tr('搜尋 AMLL 的 QQ 音樂歌詞')}
             placeholder={tr('歌名、歌手或歌詞')}
             type="search"
             value={input}
@@ -112,7 +112,12 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
           {tr('搜尋')}
         </button>
       </form>
-      {!keyword && <p>{tr('在 AMLL 歌詞庫搜尋其他平台收錄的版本。請核對歌手與專輯，避免時間軸不符。')}</p>}
+      {!keyword && <p>{tr('僅列出 AMLL 歌詞庫中有對應 QQ 音樂歌曲的版本。')}</p>}
+      {!keyword && sheet?.authors && (
+        <p>
+          {tr('歌詞製作')} · {sheet.authors}
+        </p>
+      )}
       {keyword && (
         <div className="lyric-results" key={keyword} aria-busy={matches.isFetching}>
           {matches.data?.pages.map((page) =>
@@ -137,7 +142,9 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
               </button>
             )),
           )}
-          {matches.data?.pages[0].items.length === 0 && <p role="status">{tr('查無歌詞，請縮短歌名或改搜歌手。')}</p>}
+          {matches.data?.pages.every((page) => !page.items.length) && !matches.hasNextPage && (
+            <p role="status">{tr('查無歌詞，請縮短歌名或改搜歌手。')}</p>
+          )}
           {matches.isPending || matches.isError ? (
             <Feedback
               error={matches.error}

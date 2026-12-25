@@ -70,7 +70,9 @@ function usable(line: LyricLine) {
   )
 }
 
-function ttml(input: string) {
+type TimedSheet = Pick<LyricSheet, 'lines' | 'authors'>
+
+function ttml(input: string): TimedSheet | undefined {
   if (!/<tt[\s>]/.test(input) || /<!DOCTYPE/i.test(input)) return
   const doc = new DOMParser().parseFromString(input, 'application/xml')
   if (doc.documentElement.localName !== 'tt' || doc.querySelector('parsererror')) return
@@ -96,14 +98,14 @@ function ttml(input: string) {
 
 function wordTimings(input: string, duration: number) {
   if (/<tt[\s>]/.test(input)) return ttml(input)?.lines ?? []
+  let lines: LyricLine[]
   if (/^\s*\[\d+,\d+\]/m.test(input)) {
     const parse = /\(\d+,\d+,0\)/.test(input) ? parseYrc : parseQrc
-    return parse(input).filter(usable)
-  }
-  if (/^\s*\[\d+\].*\(\d+,\d+\)/m.test(input)) return parseLys(input).filter(usable)
-  if (!/[\]>][^\r\n\[<]+[\[<]\d+:\d/.test(input)) return
-  const { lines } = parseLrcLike(input)
-  const offset = Number(input.match(/\[offset:([+-]?\d+)\]/i)?.[1] || 0)
+    lines = parse(input)
+  } else if (/^\s*\[\d+\].*\(\d+,\d+\)/m.test(input)) lines = parseLys(input)
+  else if (/[\]>][^\r\n\[<]+[\[<]\d+:\d/.test(input)) lines = parseLrcLike(input).lines
+  else return
+  const offset = Number(input.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1] || 0)
   for (const line of lines) {
     const end = duration > 0 ? Math.round(duration * 1000) : line.startTime - offset + 5000
     for (const part of [line, ...line.words]) {
@@ -117,7 +119,7 @@ function wordTimings(input: string, duration: number) {
 
 function timedLines(input: string) {
   const lines: TimedLine[] = []
-  const offset = Number(input.match(/\[offset:([+-]?\d+)\]/i)?.[1] || 0)
+  const offset = Number(input.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1] || 0)
   const stamp = /\[(\d+):(\d{1,2})(?:[.:](\d+))?\]/g
   for (const line of input.split(/\r\n?|\n/)) {
     const words = text(line.replace(stamp, ''))
@@ -212,21 +214,94 @@ export function parseLyrics(
   return result
 }
 
+function uniqueStarts(lines: LyricLine[]) {
+  const starts = new Map<string, number | null>()
+  for (const line of lines) {
+    if (line.isBG) continue
+    const key = line.words
+      .map((w) => w.word)
+      .join('')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, '')
+    if (key.length > 1) starts.set(key, starts.has(key) ? null : line.startTime)
+  }
+  return starts
+}
+
+// A title and artist can refer to several edits. Only shift a consistently aligned recording.
+function alignRecording(lines: LyricLine[], original: LyricLine[]) {
+  const reference = uniqueStarts(original)
+  const offsets: number[] = []
+  let first = Infinity
+  let last = 0
+  for (const [key, time] of uniqueStarts(lines)) {
+    const target = reference.get(key)
+    if (target == null || time == null) continue
+    first = Math.min(first, time)
+    last = Math.max(last, time)
+    offsets.push(target - time)
+  }
+  const span = lines.at(-1)!.endTime - lines[0].startTime
+  if (offsets.length < 3 || last - first < Math.max(15000, span / 2)) return false
+  offsets.sort((a, b) => a - b)
+  const shift = offsets[Math.floor(offsets.length / 2)]
+  if (Math.abs(shift) > 5000 || offsets.some((offset) => Math.abs(offset - shift) > 750)) return false
+  if (Math.abs(shift) < 100) return true
+  function move(part: { startTime: number; endTime: number }) {
+    part.startTime = Math.max(0, part.startTime + shift)
+    part.endTime = Math.max(0, part.endTime + shift)
+  }
+  for (const line of lines) {
+    move(line)
+    for (const word of line.words) {
+      move(word)
+      word.ruby?.forEach(move)
+    }
+  }
+  return lines.every(usable)
+}
+
+async function qqLyrics(track: Song, signal: AbortSignal, choice: LyricChoice): Promise<LyricSheet> {
+  const { response } = await api('/getLyric', { songmid: track.mid, trans: 1 }, undefined, signal)
+  const input = typeof response?.lyric === 'string' ? response.lyric : ''
+  const lines = parseLyrics(input, response?.trans, track.duration, response?.roma)
+  return { lines, plain: lines.length ? '' : text(input), source: 'QQ 音樂', choice }
+}
+
 export async function lyrics(track: Song, signal: AbortSignal, choice: LyricChoice = 'auto'): Promise<LyricSheet> {
   signal.throwIfAborted()
   if (typeof choice === 'number' || (!track.local && choice === 'auto')) {
     const params: Record<string, string | number> =
-      typeof choice === 'number' ? { id: choice } : { mid: track.mid, ...(track.isrc && { isrc: track.isrc }) }
+      typeof choice === 'number'
+        ? { id: choice }
+        : {
+            mid: track.mid,
+            ...(track.isrc && { isrc: track.isrc }),
+            ...(track.artists?.[0]?.name && { title: track.name, artist: track.artists[0].name }),
+          }
+    let sheet: TimedSheet | undefined
+    let verifyTiming = false
     try {
-      const data = await api('/lyrics/amll', params, undefined, signal)
+      // Bound the whole automatic lookup, including mirrors and recording search.
+      const lookup = choice === 'auto' ? AbortSignal.any([signal, AbortSignal.timeout(4000)]) : signal
+      const data = await api('/lyrics/amll', params, undefined, lookup)
       signal.throwIfAborted()
-      const sheet = data.ttml && ttml(data.ttml)
-      if (sheet) return { ...sheet, source: 'AMLL', plain: '', choice }
-      if (typeof choice === 'number') throw new Error('這份歌詞沒有可用的時間軸，請選擇其他版本。')
+      if (typeof data.ttml === 'string') sheet = ttml(data.ttml)
+      verifyTiming = data.verifyTiming === true
     } catch (error) {
       signal.throwIfAborted()
       if (typeof choice === 'number') throw error
     }
+    if (sheet && (choice !== 'auto' || sheet.lines.some((line) => !line.isBG && line.words.length > 1))) {
+      const qq = verifyTiming ? await qqLyrics(track, signal, choice) : undefined
+      if (qq && !alignRecording(sheet.lines, qq.lines)) return qq
+      if (!track.duration || sheet.lines.every((line) => line.endTime <= track.duration * 1000 + 2000)) {
+        return { ...sheet, source: 'AMLL', plain: '', choice }
+      }
+      if (qq) return qq
+    }
+    if (typeof choice === 'number') throw new Error('這份歌詞沒有可用的時間軸，請選擇其他版本。')
   }
   if (track.local) {
     let plain = ''
@@ -253,8 +328,5 @@ export async function lyrics(track: Song, signal: AbortSignal, choice: LyricChoi
     const lines = parseLyrics(input, '', track.duration)
     return { lines, plain: lines.length ? '' : plain || text(input), source: '本機', choice }
   }
-  const { response } = await api('/getLyric', { songmid: track.mid, trans: 1 }, undefined, signal)
-  const input = typeof response?.lyric === 'string' ? response.lyric : ''
-  const lines = parseLyrics(input, response?.trans, track.duration, response?.roma)
-  return { lines, plain: lines.length ? '' : text(input), source: 'QQ 音樂', choice }
+  return qqLyrics(track, signal, choice)
 }

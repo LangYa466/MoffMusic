@@ -56,17 +56,38 @@ function strings(values) {
   return Array.isArray(values) ? values.filter((value) => typeof value === 'string' && value.trim()) : []
 }
 
+function qqIds(entry) {
+  return strings(entry?.qqMusicIds).filter(validMid)
+}
+
+function normalized(value) {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function sameSong(entry, title, artist, isrc) {
+  const codes = strings(entry.isrcs)
+  return (
+    qqIds(entry).length > 0 &&
+    (!isrc || !codes.length || codes.includes(isrc)) &&
+    strings(entry.musicNames).some((name) => normalized(name) === normalized(title)) &&
+    strings(entry.artistNames).some((name) => normalized(name) === normalized(artist))
+  )
+}
+
 export async function amllLyrics(req, res) {
-  const { mid, id, isrc } = req.query
+  const { mid, id, title, artist } = req.query
+  const isrc =
+    typeof req.query.isrc === 'string' && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(req.query.isrc) ? req.query.isrc : undefined
   if (id !== undefined) {
     if (typeof id !== 'string' || !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id))) return res.sendStatus(400)
     const entry = await lookup('get', { id }, res)
     if (entry?.id !== Number(id) || !isTtml(entry.lyrics)) return res.sendStatus(entry === null ? 404 : 502)
+    if (!qqIds(entry).length) return res.sendStatus(404)
     return res.json({ ttml: entry.lyrics })
   }
   if (!validMid(mid)) return res.sendStatus(400)
   let entry = await lookup('get', { qqMusicId: mid }, res)
-  if (strings(entry?.qqMusicIds).includes(mid) && isTtml(entry.lyrics)) return res.json({ ttml: entry.lyrics })
+  if (qqIds(entry).includes(mid) && isTtml(entry.lyrics)) return res.json({ ttml: entry.lyrics })
   if (entry !== null) {
     for (const base of mirrors) {
       if (res.destroyed) return
@@ -75,9 +96,33 @@ export async function amllLyrics(req, res) {
       if (isTtml(ttml)) return res.json({ ttml })
     }
   }
-  if (!res.destroyed && typeof isrc === 'string' && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)) {
+  if (!res.destroyed && isrc) {
     entry = await lookup('get', { isrc }, res)
-    if (strings(entry?.isrcs).includes(isrc) && isTtml(entry.lyrics)) return res.json({ ttml: entry.lyrics })
+    const ids = qqIds(entry)
+    if (ids.length && strings(entry.isrcs).includes(isrc) && isTtml(entry.lyrics))
+      return res.json({ ttml: entry.lyrics, verifyTiming: !ids.includes(mid) })
+  }
+  if (
+    !res.destroyed &&
+    typeof title === 'string' &&
+    title.trim() &&
+    title.length <= 128 &&
+    typeof artist === 'string' &&
+    artist.trim()
+  ) {
+    const data = await lookup('search', { q: title, page: 1, pageSize: 20 }, res)
+    const items = Array.isArray(data?.items)
+      ? data.items.filter((item) => Number.isSafeInteger(item?.id) && qqIds(item).length)
+      : []
+    const match =
+      items.find((item) => qqIds(item).includes(mid)) ?? items.find((item) => sameSong(item, title, artist, isrc))
+    if (match && !res.destroyed) {
+      const candidate = await lookup('get', { id: match.id }, res)
+      if (candidate?.id === match.id && isTtml(candidate.lyrics)) {
+        if (qqIds(candidate).includes(mid)) return res.json({ ttml: candidate.lyrics })
+        if (sameSong(candidate, title, artist, isrc)) return res.json({ ttml: candidate.lyrics, verifyTiming: true })
+      }
+    }
   }
   if (!res.destroyed) res.json({ ttml: null })
 }
@@ -89,7 +134,7 @@ export async function amllSearch(req, res) {
   const data = await lookup('search', { q: q.trim(), page, pageSize: 20 }, res)
   if (!Array.isArray(data?.items)) return res.sendStatus(502)
   const items = data.items
-    .filter((item) => Number.isSafeInteger(item?.id) && item.id >= 0)
+    .filter((item) => Number.isSafeInteger(item?.id) && item.id >= 0 && qqIds(item).length)
     .map((item) => ({
       id: item.id,
       title: strings(item.musicNames)[0] || '',

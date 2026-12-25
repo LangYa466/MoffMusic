@@ -44,7 +44,7 @@ test('AMLL lookup uses the song MID, then ISRC on misses, and the TTML mirror on
     assert.equal(new Headers(init.headers).has('cookie'), false)
     if (upstream.host === 'api.amllhub.bikonoo.com') return new Response(ttml)
     if (upstream.searchParams.has('isrc'))
-      return Response.json({ status: 200, data: { isrcs: ['TWXYZ2600001'], lyrics: ttml } })
+      return Response.json({ status: 200, data: { qqMusicIds: ['other'], isrcs: ['TWXYZ2600001'], lyrics: ttml } })
     if (upstream.searchParams.get('qqMusicId') === 'found')
       return Response.json({ status: 200, data: { qqMusicIds: ['found'], lyrics: ttml } })
     return new Response(null, { status: upstream.searchParams.get('qqMusicId') === 'missing' ? 404 : 502 })
@@ -52,7 +52,7 @@ test('AMLL lookup uses the song MID, then ISRC on misses, and the TTML mirror on
   const path = '/lyrics/amll'
   assert.equal((await api(path, { mid: 'found' })).ttml, ttml)
   assert.equal((await api(path, { mid: 'missing' })).ttml, null)
-  assert.equal((await api(path, { mid: 'missing', isrc: 'TWXYZ2600001' })).ttml, ttml)
+  assert.deepEqual(await api(path, { mid: 'missing', isrc: 'TWXYZ2600001' }), { ttml, verifyTiming: true })
   assert.equal((await api(path, { mid: 'offline' })).ttml, ttml)
   await assert.rejects(api(path, { mid: 'not a MID' }))
   assert.deepEqual(calls, [
@@ -90,15 +90,24 @@ test('lyric picker preserves the recording, credits and pagination and rejects m
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url.origin === origin) return local(url, init)
     const { searchParams } = new URL(url)
-    if (searchParams.has('id')) return Response.json({ status: 200, data: { id: 23, lyrics: '<tt></tt>' } })
+    if (searchParams.has('id')) return Response.json({ status: 200, data: { id: 25, lyrics: '<tt></tt>' } })
     assert.equal(searchParams.get('q'), '甲 & 乙')
     assert.equal(searchParams.get('page'), '2')
     return Response.json({
       status: 200,
       data: {
         items: [
-          { id: 23, musicNames: ['題名'], artistNames: ['A', 'B'], albumNames: ['Album'], authorUsernames: ['Author'] },
-          { id: 24, musicNames: [null, '副題'], artistNames: 'invalid', albumNames: [{}] },
+          {
+            id: 23,
+            qqMusicIds: ['qqMID'],
+            musicNames: ['題名'],
+            artistNames: ['A', 'B'],
+            albumNames: ['Album'],
+            authorUsernames: ['Author'],
+          },
+          { id: 24, qqMusicIds: ['qqMID2'], musicNames: [null, '副題'], artistNames: 'invalid', albumNames: [{}] },
+          { id: 25, appleMusicIds: ['1234'], musicNames: ['Other'] },
+          { id: 26, qqMusicIds: [''], musicNames: ['Missing'] },
         ],
         pagination: { hasMore: true },
       },
@@ -112,7 +121,34 @@ test('lyric picker preserves the recording, credits and pagination and rejects m
     more: true,
   })
   await assert.rejects(api('/lyrics/amll', { id: 24 }))
+  await assert.rejects(api('/lyrics/amll', { id: 25 }))
   await assert.rejects(api('/lyrics/search', { q: ' ' }))
+})
+
+test('automatic search rejects namesakes and requires timing checks for alternate QQ recordings', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  const recording = { mid: '004ewwlC2ertsX', title: 'Running Up That Hill', artist: 'Meg Myers' }
+  const items = [
+    { id: 1, qqMusicIds: ['004NQoQa1L4lTL'], musicNames: [recording.title], artistNames: ['Kate Bush'] },
+    { id: 2, qqMusicIds: [], musicNames: [recording.title], artistNames: [recording.artist] },
+  ]
+  const ttml = '<tt><body/></tt>'
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const { searchParams } = new URL(url)
+    if (searchParams.has('q')) return Response.json({ status: 200, data: { items } })
+    if (searchParams.has('id')) {
+      const item = items.find((item) => item.id === Number(searchParams.get('id')))
+      return Response.json({ status: 200, data: { ...item, lyrics: ttml } })
+    }
+    return new Response(null, { status: 404 })
+  })
+  assert.deepEqual(await api('/lyrics/amll', recording), { ttml: null })
+  items.push({ id: 3, qqMusicIds: ['alternate'], musicNames: [recording.title], artistNames: ['MEG MYERS'] })
+  assert.deepEqual(await api('/lyrics/amll', recording), { ttml, verifyTiming: true })
+  items.push({ id: 4, qqMusicIds: [recording.mid] })
+  assert.deepEqual(await api('/lyrics/amll', recording), { ttml })
 })
 
 test('room IDs resolve the exact recording and media file without a placeholder MID', async (t) => {

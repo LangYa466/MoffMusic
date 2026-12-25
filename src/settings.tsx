@@ -275,7 +275,18 @@ function LyricsSettings() {
       <Switch label="顯示音譯" checked={p.romanization} change={(romanization) => configure({ romanization })} />
       <Switch label="柔化非目前行" checked={p.lyricBlur} change={(lyricBlur) => configure({ lyricBlur })} />
       <Switch label="使用封面背景" checked={p.artwork} change={(artwork) => configure({ artwork })} />
-      <small>{tr('優先使用 AMLL 逐字歌詞，未收錄時顯示 QQ 音樂歌詞。按歌詞下方的搜尋按鈕可改選版本。')}</small>
+      <Switch
+        label="僅使用 QQ 音樂原詞"
+        checked={p.qqLyricsOnly}
+        change={(qqLyricsOnly) => configure({ qqLyricsOnly })}
+      />
+      <small>
+        {tr(
+          p.qqLyricsOnly
+            ? '不查詢第三方歌詞庫。本機歌曲仍使用本機歌詞。'
+            : '自動選用對應 QQ 音樂的 AMLL 逐字歌詞，找不到時使用 QQ 音樂原詞。按放大鏡可改選版本。',
+        )}
+      </small>
       <div className="about-links">
         <a href="https://amllhub.bikonoo.com/" target="_blank" rel="noreferrer">
           AMLL Hub
@@ -456,6 +467,7 @@ export function Settings({ tab }: { tab: Tab }) {
         lyricAlign: 38,
         lyricOffset: 0,
         lyricBlur: true,
+        qqLyricsOnly: false,
         translation: true,
         romanization: true,
         artwork: true,

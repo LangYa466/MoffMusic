@@ -1,5 +1,5 @@
 import { ChevronDown, Maximize2, Volume2, VolumeX, X } from 'lucide-react'
-import { Suspense, useEffect, useRef, type ReactNode } from 'react'
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { time, type Song } from './catalog'
 import { FluidArtwork, SyncedLines } from './features'
 import { Glyph } from './icons'
@@ -140,15 +140,12 @@ function Volume() {
     </div>
   )
 }
-function Lines({ track }: { track: Song }) {
-  return (
-    <Suspense fallback={<Feedback error={null} />}>
-      {track.mid ? <SyncedLines key={track.mid} /> : <Feedback error={null} />}
-    </Suspense>
-  )
+function Lines({ track, tools }: { track: Song; tools: HTMLElement | null }) {
+  return <Suspense fallback={null}>{track.mid && <SyncedLines key={track.mid} tools={tools} />}</Suspense>
 }
 export function LyricsPage({ track }: { track: Song }) {
   const tr = useText()
+  const [tools, setTools] = useState<HTMLSpanElement | null>(null)
   const artwork = usePreferences((s) => s.artwork)
   const reduced = useMotion((s) => s.reduced)
   const playing = usePlayer((s) => s.playing)
@@ -174,6 +171,7 @@ export function LyricsPage({ track }: { track: Song }) {
         <ChevronDown size={26} />
       </button>
       <div className="stage-tools">
+        {showLyrics && <span className="lyric-tools" ref={setTools} />}
         <button onClick={() => useSettings.setState({ tab: 'lyrics' })}>{tr('歌詞設定')}</button>
       </div>
       <div className="deck">
@@ -208,7 +206,7 @@ export function LyricsPage({ track }: { track: Song }) {
           </button>
         </div>
       </div>
-      {showLyrics && <Lines track={track} />}
+      {showLyrics && <Lines track={track} tools={tools} />}
     </Modal>
   )
 }
@@ -249,6 +247,7 @@ export function QueuePanel() {
 }
 export function SidePlayer() {
   const tr = useText()
+  const [tools, setTools] = useState<HTMLSpanElement | null>(null)
   const rail = usePlayer((s) => s.rail)
   const covered = usePlayer((s) => s.panel === 'lyrics' || s.panel === 'now')
   const track = usePlayer((s) => s.tracks[s.index])
@@ -271,6 +270,7 @@ export function SidePlayer() {
           <>
             <div className="line">
               <h2>{tr('歌詞')}</h2>
+              <span className="lyric-tools" ref={setTools} />
               <button title={tr('全螢幕歌詞')} onClick={() => usePlayer.setState({ panel: 'lyrics' })}>
                 <Maximize2 size={17} />
               </button>
@@ -278,7 +278,7 @@ export function SidePlayer() {
                 <X size={19} />
               </button>
             </div>
-            {!covered && <Lines track={track} />}
+            {!covered && <Lines track={track} tools={tools} />}
           </>
         )
       )}

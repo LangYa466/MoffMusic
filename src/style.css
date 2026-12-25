@@ -1131,28 +1131,17 @@ dialog.queue .line {
   font-size: inherit;
   --amll-lp-font-size: calc(var(--line-size) * var(--lyric-scale));
 }
-.lyric-credits {
-  font-size: 0.56em;
-  letter-spacing: normal;
-  overflow-wrap: anywhere;
-}
+.stage-tools,
 .lyric-tools {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding-block: 6px max(18px, env(safe-area-inset-bottom));
-  font-size: 13px;
-  font-weight: 550;
-  letter-spacing: normal;
+  gap: 5px;
 }
 .lyric-tools button {
-  min-height: 36px;
-  padding-inline: 12px;
-  background: var(--selection);
-  border-radius: 18px;
-}
-.stage .lyric-tools button {
-  background: #ffffff18;
+  height: 36px;
+  width: 36px;
+  padding: 0;
+  border-radius: 50%;
 }
 .lyric-tools [aria-pressed='true'] {
   color: var(--berry);
@@ -1247,8 +1236,8 @@ dialog.queue .line {
     font-size: 16px;
   }
   .lyric-tools button {
-    min-height: 44px;
-    border-radius: 22px;
+    width: 44px;
+    height: 44px;
   }
 }
 .plain {
@@ -1590,9 +1579,6 @@ dialog.queue .line {
     font-size: 13px;
     padding: 7px 10px;
     max-width: 40vw;
-  }
-  .lyric-tools {
-    padding-block: 4px;
   }
   dialog.queue {
     height: 85dvh;

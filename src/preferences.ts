@@ -12,6 +12,7 @@ export const defaults = {
   lyricAlign: 38,
   lyricOffset: 0,
   lyricBlur: true,
+  qqLyricsOnly: false,
   translation: true,
   romanization: true,
   reduced: false,
