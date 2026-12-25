@@ -63,10 +63,15 @@ export default function SyncedLines({ tools }: { tools: HTMLElement | null }) {
   const qqOnly = usePreferences((s) => s.qqLyricsOnly)
   const { data, error, refetch } = useQuery({
     queryKey: qqOnly ? ['lyrics', track.mid, 'original'] : ['lyrics', track.mid],
-    queryFn: async ({ client, signal }) => {
+    queryFn: async ({ client, signal, queryKey }) => {
       const key = ['lyric-choice', track.mid]
       const choice = qqOnly ? 'original' : client.getQueryData<LyricChoice>(key)
-      if (typeof choice !== 'number') return lyrics(track, signal, choice)
+      if (typeof choice !== 'number') {
+        return lyrics(track, signal, choice, (original) => {
+          // Keep the preview across view changes, but retry matching if the request was interrupted.
+          if (!client.getQueryData(queryKey)) client.setQueryData(queryKey, original, { updatedAt: 0 })
+        })
+      }
       // A previously selected version can disappear while its sheet is evicted.
       try {
         return await lyrics(track, signal, choice)

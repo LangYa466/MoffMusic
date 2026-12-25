@@ -119,7 +119,7 @@ test('local lyrics stay offline even when the first sidecar is unusable', async 
   assert.equal(network.mock.callCount(), 0)
 })
 
-test('missing or malformed AMLL data falls back to QQ but aborted lookups never start the next request', async (t) => {
+test('missing or malformed AMLL data reuses the original and a track change suppresses late previews', async (t) => {
   globalThis.location = { origin: 'http://localhost:5173' }
   t.after(() => {
     delete globalThis.location
@@ -143,8 +143,10 @@ test('missing or malformed AMLL data falls back to QQ but aborted lookups never 
     assert.equal(sheet.source, 'QQ 音樂')
     assert.equal(sheet.lines[0].translatedLyric, '翻譯')
   }
-  await assert.rejects(lyrics(track, request.signal), { name: 'AbortError' })
-  assert.equal(fallback, 2)
+  const preview = t.mock.fn()
+  await assert.rejects(lyrics(track, request.signal, 'auto', preview), { name: 'AbortError' })
+  assert.equal(preview.mock.callCount(), 0)
+  assert.equal(fallback, 3)
 })
 
 test('a stalled third-party lookup leaves the QQ fallback signal usable', async (t) => {

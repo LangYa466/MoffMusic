@@ -45,15 +45,23 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
     pending.current = request
     setSelecting(choice)
     setError('')
+    const queryKey = ['lyrics', track.mid]
+    const selection = ['lyric-choice', track.mid]
     try {
-      const next = await lyrics(track, request.signal, choice)
+      if (choice === 'auto') {
+        cache.removeQueries({ queryKey: selection })
+        void cache.resetQueries({ queryKey, exact: true })
+        close()
+        return
+      }
+      const next =
+        choice === 'original' && sheet?.source === 'QQ 音樂'
+          ? { ...sheet, choice }
+          : await lyrics(track, request.signal, choice)
       if (request.signal.aborted) return
-      const queryKey = ['lyrics', track.mid]
-      await cache.cancelQueries({ queryKey })
+      await cache.cancelQueries({ queryKey, exact: true })
       if (request.signal.aborted) return
-      const selection = ['lyric-choice', track.mid]
-      if (choice === 'auto') cache.removeQueries({ queryKey: selection })
-      else cache.setQueryData(selection, choice)
+      cache.setQueryData(selection, choice)
       cache.setQueryData(queryKey, next)
       close()
     } catch (cause) {

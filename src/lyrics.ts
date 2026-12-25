@@ -269,9 +269,24 @@ async function qqLyrics(track: Song, signal: AbortSignal, choice: LyricChoice): 
   return { lines, plain: lines.length ? '' : text(input), source: 'QQ 音樂', choice }
 }
 
-export async function lyrics(track: Song, signal: AbortSignal, choice: LyricChoice = 'auto'): Promise<LyricSheet> {
+export async function lyrics(
+  track: Song,
+  signal: AbortSignal,
+  choice: LyricChoice = 'auto',
+  onOriginal?: (sheet: LyricSheet) => void,
+): Promise<LyricSheet> {
   signal.throwIfAborted()
   if (typeof choice === 'number' || (!track.local && choice === 'auto')) {
+    // Start QQ first. An exact match can still succeed if QQ is slow or unavailable.
+    const original = choice === 'auto' ? qqLyrics(track, signal, choice) : undefined
+    let matching = true
+    original?.then(
+      (qq) => {
+        if (matching && !signal.aborted && (qq.lines.length || qq.plain)) onOriginal?.(qq)
+      },
+      // Propagate the error only if we need the original below.
+      () => undefined,
+    )
     const params: Record<string, string | number> =
       typeof choice === 'number'
         ? { id: choice }
@@ -292,16 +307,19 @@ export async function lyrics(track: Song, signal: AbortSignal, choice: LyricChoi
     } catch (error) {
       signal.throwIfAborted()
       if (typeof choice === 'number') throw error
+    } finally {
+      matching = false
     }
     if (sheet && (choice !== 'auto' || sheet.lines.some((line) => !line.isBG && line.words.length > 1))) {
-      const qq = verifyTiming ? await qqLyrics(track, signal, choice) : undefined
+      const qq = verifyTiming ? await original : undefined
+      signal.throwIfAborted()
       if (qq && !alignRecording(sheet.lines, qq.lines)) return qq
       if (!track.duration || sheet.lines.every((line) => line.endTime <= track.duration * 1000 + 2000)) {
         return { ...sheet, source: 'AMLL', plain: '', choice }
       }
-      if (qq) return qq
     }
-    if (typeof choice === 'number') throw new Error('這份歌詞沒有可用的時間軸，請選擇其他版本。')
+    if (original) return original
+    throw new Error('這份歌詞沒有可用的時間軸，請選擇其他版本。')
   }
   if (track.local) {
     let plain = ''

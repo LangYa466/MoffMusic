@@ -117,17 +117,25 @@ async function testWordLyrics() {
     </div></body></tt>`
   const audio = wave(30).fill(0, 44)
   const requests = []
+  let thirdParty = Promise.withResolvers()
+  const repeatOriginal = Promise.withResolvers()
+  let firstLookup = true
   let alternate = false
   let removed = false
   let lastCue = '21'
   await tab.route('**/silent.wav', (route) => serveWave(route, audio))
-  await tab.route('**/api/**', (route) => {
+  await tab.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname.endsWith('/daily-songs')) return route.fulfill({ json: { songs: [track] } })
     if (url.pathname.includes('/getMusicPlay/'))
       return route.fulfill({ json: { data: { playUrl: { TestMid: { url: '/silent.wav' } } } } })
     if (url.pathname.includes('/lyrics/') || url.pathname.endsWith('/getLyric'))
       requests.push(url.pathname + url.search)
+    if (url.pathname.endsWith('/lyrics/amll') && !url.searchParams.has('id')) await thirdParty.promise
+    if (url.pathname.endsWith('/getLyric')) {
+      if (!firstLookup) await repeatOriginal.promise
+      firstLookup = false
+    }
     if (url.pathname.endsWith('/lyrics/search'))
       return route.fulfill({
         json: {
@@ -156,6 +164,17 @@ async function testWordLyrics() {
     await tab.locator('footer').getByTitle('歌詞', { exact: true }).click()
     const rail = tab.locator('.rail')
     await rail.locator('.line').getByTitle('搜尋歌詞').waitFor()
+    await rail.locator('.amll').getByText('原版').first().waitFor()
+    await rail.screenshot({ path: 'test-results/qq-first.png' })
+    assert.equal(requests[0], '/api/getLyric?songmid=TestMid&trans=1')
+    assert.equal(new URL(requests[1], base).searchParams.get('artist'), '測試')
+    const stage = tab.locator('.stage')
+    await rail.getByTitle('全螢幕歌詞').click()
+    await stage.locator('.amll').getByText('原版').first().waitFor()
+    repeatOriginal.resolve()
+    thirdParty.resolve()
+    await stage.locator('.amll').getByText('測試軟件').first().waitFor()
+    await stage.getByTitle('收起歌詞').click()
     await rail.locator('.amll').getByText('測試軟件').first().waitFor()
     await rail.locator('.amll').getByText('test roman').first().waitFor()
     await rail.locator('.amll').getByText('髮', { exact: true }).first().waitFor()
@@ -163,11 +182,8 @@ async function testWordLyrics() {
     await rail.locator('.amll').getByText('測試軟件').first().waitFor({ state: 'hidden' })
     await rail.getByTitle('翻譯').click()
     await rail.getByTitle('全螢幕歌詞').click()
-    const stage = tab.locator('.stage')
     await stage.locator('.amll').getByText('髮', { exact: true }).first().waitFor()
     assert.equal(await stage.locator('.synced .lyric-tools, .lyric-credits').count(), 0)
-    assert.equal(requests.length, 1)
-    assert.equal(new URL(requests[0], base).searchParams.get('artist'), '測試')
     await stage.getByTitle('暫停').click()
     await stage.locator('[data-amll-role="main"]').filter({ hasText: '藍天' }).first().click()
     await tab.waitForFunction(() => document.querySelector('.stage .progress input').valueAsNumber === 10)
@@ -181,7 +197,19 @@ async function testWordLyrics() {
     await stage.getByTitle('搜尋歌詞').click()
     await picker.getByRole('button', { name: '使用 QQ 音樂歌詞' }).click()
     await stage.locator('.amll').getByText('原版').first().waitFor()
+    thirdParty = Promise.withResolvers()
     await stage.getByTitle('搜尋歌詞').click()
+    await picker.getByRole('button', { name: '自動選擇' }).click()
+    await picker.waitFor({ state: 'hidden' })
+    await stage.locator('.amll').getByText('原版').first().waitFor()
+    const beforePin = requests.length
+    await stage.getByTitle('搜尋歌詞').click()
+    await picker.getByRole('button', { name: '使用 QQ 音樂歌詞' }).click()
+    await picker.waitFor({ state: 'hidden' })
+    thirdParty.resolve()
+    assert.equal(requests.length, beforePin)
+    await stage.getByTitle('搜尋歌詞').click()
+    assert.equal(await picker.getByRole('button', { name: '使用 QQ 音樂歌詞' }).getAttribute('aria-pressed'), 'true')
     await picker.getByRole('searchbox').press('Enter')
     await picker.getByText('版本二').waitFor()
     await tab.setViewportSize({ width: 375, height: 700 })
@@ -211,6 +239,7 @@ async function testWordLyrics() {
     await stage.getByTitle('搜尋歌詞').click()
     await picker.getByRole('button', { name: '自動選擇' }).click()
     await picker.waitFor({ state: 'hidden' })
+    await stage.locator('.amll').getByText('測試軟件').first().waitFor()
     await stage.locator('[data-amll-role="main"]').filter({ hasText: '藍天' }).first().click()
     await tab.waitForFunction(() => document.querySelector('.stage .progress input').valueAsNumber === 11)
     lastCue = '26'
