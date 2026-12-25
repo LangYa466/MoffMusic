@@ -8,7 +8,8 @@ export default function FluidArtwork() {
   const [image, setImage] = useState<HTMLImageElement>()
   const [failed, setFailed] = useState(false)
   const mid = track.album.mid
-  const src = track.local ? track.album.cover : mid && `/artwork/${encodeURIComponent(mid)}`
+  const src =
+    track.local || track.source === 'netease' ? track.album.cover : mid && `/artwork/${encodeURIComponent(mid)}`
   if (!src || failed || !MeshGradientRenderer.isSupported())
     return (
       <div className="ambient" aria-hidden="true">
@@ -17,7 +18,14 @@ export default function FluidArtwork() {
     )
   return (
     <div className="fluid-artwork" aria-hidden="true">
-      <img hidden src={src} alt="" onLoad={(event) => setImage(event.currentTarget)} onError={() => setFailed(true)} />
+      <img
+        hidden
+        crossOrigin="anonymous"
+        src={src}
+        alt=""
+        onLoad={(event) => setImage(event.currentTarget)}
+        onError={() => setFailed(true)}
+      />
       {image && <BackgroundRender album={image} fps={24} staticMode={!playing} />}
     </div>
   )

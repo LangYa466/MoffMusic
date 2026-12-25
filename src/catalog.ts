@@ -20,6 +20,9 @@ export type Song = {
   vip?: boolean
   local?: { src: string; lyric: string; sidecars?: File[] }
 }
+export function songKey(track: Song) {
+  return !track.local && track.source === 'netease' ? `netease:${track.mid}` : track.mid
+}
 export type Playlist = {
   id: string
   name: string
@@ -27,6 +30,7 @@ export type Playlist = {
   count?: number
   owner: string
   own: boolean
+  writable?: boolean
   source?: Source
 }
 export type Group = 'daily' | 'guess' | 'radar'
@@ -88,8 +92,7 @@ export function song(raw: Raw): Song {
   }
   record.name ||= text(t.albumName || t.albumname)
   const pay = t.pay ?? raw.pay ?? {}
-  // QQ 只有 pay_play 代表「播放需要會員或購買」；price_track 只是單曲售價，免費能播的歌也常帶著它。
-  // 舊版 CGI（getAlbumInfo）用 payplay / timefree 這組名稱，要一起讀。
+  // QQ also lists prices for free tracks. Legacy album results omit the underscores.
   const gated = Number(pay.pay_play ?? pay.payplay) === 1 && Number(pay.time_free ?? pay.timefree) !== 1
   return {
     mid: t.mid || t.songmid || t.songMid,
@@ -110,6 +113,9 @@ export function songs(data: Raw[]): Song[] {
 }
 export function playlist(raw: Raw, library = false): Playlist {
   const p = raw.basic || raw
+  const dirId = Number(p.dirId ?? p.dirid)
+  const dirType = p.dirType ?? p.dirtype
+  const own = library && !!(p.dirName || p.dirname) && dirId > 0
   return {
     id: String(p.tid || p.dissid || p.dissId || p.disstid || p.dissid_str || p.id || ''),
     name: text(p.dirName || p.dirname || p.dissname || p.dissName || p.title || p.name || p.diss_name),
@@ -129,7 +135,9 @@ export function playlist(raw: Raw, library = false): Playlist {
         p.cover,
     ),
     owner: text(p.nick || p.creator?.name || p.creator?.nick || p.nickname || p.creator || p.author),
-    own: library && !!(p.dirName || p.dirname) && Number(p.dirId ?? p.dirid) > 0,
+    own,
+    writable:
+      own && Number.isInteger(dirId) && dirId < 200 && (dirType === undefined || dirType === 0 || dirType === '0'),
   }
 }
 export function time(seconds: number) {
@@ -154,7 +162,13 @@ export class RoomRequestError extends Error {
 class NoContent extends Error {}
 export function favoriteRequest({ id, mid, local, source }: Song, liked: boolean) {
   const platform = source ?? 'qq'
-  if (local || !Number.isSafeInteger(id) || id <= 0 || typeof mid !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(mid)) {
+  if (
+    local ||
+    !Number.isSafeInteger(id) ||
+    id <= 0 ||
+    typeof mid !== 'string' ||
+    (platform === 'netease' ? mid !== String(id) : !/^[A-Za-z0-9]{1,64}$/.test(mid))
+  ) {
     throw new Error(`缺少有效的 ${sources[platform]}歌曲識別碼，無法變更喜歡狀態。`)
   }
   // QQ uses a fixed catalog write code, not the search or playlist result type.
@@ -185,15 +199,15 @@ export async function api(
   }
   if (response.status === 422) throw new NoContent(`${label}目前沒有提供這項內容。`)
   if (path === '/search' && response.status === 502) {
-    const failure = await response.json()
-    if (failure.upstreamCode === 2001) throw new Error('QQ 音樂暫時拒絕這次搜尋，請稍後再試。')
+    const failure = await response.json().catch(() => null)
+    if (failure?.upstreamCode === 2001) throw new Error('QQ 音樂暫時拒絕這次搜尋，請稍後再試。')
   }
   if (path.startsWith('/listen/') && !response.ok) {
     const failure = await response.json().catch(() => null)
     throw new RoomRequestError(failure?.code ?? response.status, failure?.message || '一起聽要求失敗，請稍後重試。')
   }
   if (!response.ok) {
-    const failure = await response.json().catch(() => null)
+    const failure = platform === 'netease' ? await response.json().catch(() => null) : null
     throw new Error(failure?.error || `${label}無法完成要求（${response.status}），請稍後重試。`)
   }
   return response.json()
@@ -301,8 +315,8 @@ export async function collection(kind: string, id: string, signal: AbortSignal) 
     desc: [info?.aDate, info?.genre, info?.desc].map(text).filter(Boolean).join('\n'),
   }
 }
-export async function trackInfo(mid: string) {
-  const data = (await api('/getSongInfo/' + mid)).response?.songinfo?.data
+export async function trackInfo(mid: string, signal?: AbortSignal) {
+  const data = (await api('/getSongInfo/' + mid, {}, undefined, signal)).response?.songinfo?.data
   if (!data?.track_info) throw new Error('沒有可顯示的歌曲資料。')
   const fields: Record<string, string> = {}
   for (const item of Object.values(data.info || {}) as Raw[]) {
@@ -312,13 +326,16 @@ export async function trackInfo(mid: string) {
       .join('、')
     if (item.title && value) fields[text(item.title)] = value
   }
-  return { track: song(data.track_info), fields }
+  return { track: { ...song(data.track_info), source: 'qq' as const }, fields }
 }
 export class PlaybackUnavailable extends Error {}
 export type Playback = { url: string; preview?: boolean; durationMs?: number }
 export async function stream(track: Song, signal: AbortSignal, quality: string, preview = false): Promise<Playback> {
+  signal.throwIfAborted()
   if (track.local) return { url: track.local.src }
   if (track.source === 'netease') {
+    if (!Number.isSafeInteger(track.id) || track.id <= 0 || track.mid !== String(track.id))
+      throw new Error('缺少有效的網易雲音樂歌曲識別碼。')
     const result = await api('/netease/url', { id: track.id, quality }, undefined, signal)
     if (!result.url) throw new PlaybackUnavailable('網易雲音樂未提供播放連結。請確認會員權限與地區限制。')
     return {
@@ -338,10 +355,12 @@ export async function stream(track: Song, signal: AbortSignal, quality: string, 
     signal,
   )
   const entry = result.data?.playUrl?.[track.mid]
-  if (!entry?.url) throw new PlaybackUnavailable('QQ 音樂未提供播放連結。請確認會員權限與地區限制。')
+  const trial = !!entry?.preview || entry?.source?.quality === 'preview'
+  if (!entry?.url || trial !== preview)
+    throw new PlaybackUnavailable('QQ 音樂未提供播放連結。請確認會員權限與地區限制。')
   return {
     url: image(entry.url),
-    ...(entry.preview && { preview: true }),
-    ...(entry.source?.trial?.durationMs && { durationMs: entry.source.trial.durationMs }),
+    ...(trial && { preview: true }),
+    ...(trial && entry.source?.trial?.durationMs && { durationMs: entry.source.trial.durationMs }),
   }
 }

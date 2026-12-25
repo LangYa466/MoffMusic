@@ -1,21 +1,26 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ChevronLeft, FolderOpen, PanelLeft, Settings as SettingsIcon, X } from 'lucide-react'
 import { Glyph, PlatformMark, type SymbolName } from './icons'
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, categories, LoginRequired, parseSource, sources, stations, type Category, type Group, type Source } from './catalog'
+import {
+  api,
+  categories,
+  LoginRequired,
+  parseSource,
+  sources,
+  stations,
+  type Category,
+  type Group,
+  type Source,
+} from './catalog'
 import { ArtistPage, HeartPlaylist, Library, Radio, RecordPage, SearchBar, SearchPage, SongPage, Today } from './pages'
 import { LocalMusic, NeteaseLogin } from './features'
 import { platforms, useLoginTarget } from './source'
 import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
-import {
-  AccountCard,
-  FavoritesProvider,
-  Feedback,
-  LoginButton,
-  openLogin,
-  useAccount,
-} from './shared'
+import { AccountCard, LoginButton, openLogin, useAccount, usePlaylists } from './accounts'
+import { FavoritesProvider } from './favorites'
+import { Cover, Feedback, playlistLink } from './shared'
 import { LyricsPage, Modal, QueuePanel, SidePlayer, Transport } from './transport'
 import { RoomPanel } from './room'
 import { closeRoom, resetRoom, useRoom } from './listen'
@@ -34,6 +39,13 @@ declare global {
 }
 
 const cache = new QueryClient({
+  queryCache: new QueryCache({
+    onError(error) {
+      if (error instanceof LoginRequired && error.source === 'netease') {
+        void cache.invalidateQueries({ queryKey: ['account', 'netease'] })
+      }
+    },
+  }),
   defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } },
 })
 // Remember only the selected version after an inactive lyric sheet is evicted.
@@ -59,11 +71,9 @@ function Login({ fromRoom }: { fromRoom: boolean }) {
       if (!active) return
       if (code === 803) {
         key = ''
-        await cache.resetQueries({ queryKey: ['account'] })
-        await cache.resetQueries({ queryKey: ['account-detail'] })
+        await cache.invalidateQueries({ queryKey: ['account', 'qq'] })
         if (!active) return
-        void cache.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
-        loginComplete()
+        loginComplete('qq')
         useRoom.setState({ needsLogin: false, error: '' })
         if (fromRoom) usePlayer.setState({ panel: 'room' })
       } else if (code === 801 || code === 802) {
@@ -99,7 +109,12 @@ function Login({ fromRoom }: { fromRoom: boolean }) {
       <h2>{tr('登入 QQ 音樂')}</h2>
       <div className="filters">
         {(Object.keys(channels) as (keyof typeof channels)[]).map((c) => (
-          <button key={c} className={channel === c ? 'active' : ''} onClick={() => setChannel(c)}>
+          <button
+            key={c}
+            aria-pressed={channel === c}
+            className={channel === c ? 'active' : ''}
+            onClick={() => setChannel(c)}
+          >
             {tr(channels[c])}
           </button>
         ))}
@@ -135,7 +150,7 @@ function Page({ kind, params }: { kind: string; params: URLSearchParams }) {
     case 'likes':
       return <Library liked={kind === 'likes'} />
     case 'hearts':
-      return <HeartPlaylist source={source ?? 'netease'} />
+      return <HeartPlaylist source={source ?? 'qq'} />
     case 'collection':
       return <LibraryIndex />
     case 'playlist':
@@ -189,6 +204,51 @@ function LibraryIndex() {
     </>
   )
 }
+function SidebarPlaylists({ source, selected }: { source: Source; selected: string }) {
+  const tr = useText()
+  const { data } = usePlaylists(source)
+  if (!data?.length) return null
+  return (
+    <>
+      <h3>{tr(sources[source])}</h3>
+      {data.map((list) => (
+        <a key={list.id} className={selected === list.id ? 'selected' : ''} href={playlistLink(list)}>
+          <Cover src={list.cover} />
+          <span>{tr(list.name)}</span>
+        </a>
+      ))}
+    </>
+  )
+}
+
+function useAccountChanges(source: Source, id: string | null | undefined) {
+  const previous = useRef(id)
+  useLayoutEffect(() => {
+    if (id === undefined) return
+    const before = previous.current
+    previous.current = id
+    if (before === undefined || before === id) return
+    if (before !== null) {
+      if (source === 'qq' && (useRoom.getState().room || useRoom.getState().pending)) {
+        resetRoom()
+        if (id === null) useRoom.setState({ needsLogin: true, error: '登入狀態已失效，請重新登入。' })
+      }
+      cache.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[1] === source &&
+          String(queryKey.at(-1)) === before &&
+          ['library', 'likes', 'own', 'account-detail'].includes(String(queryKey[0])),
+      })
+    }
+    void cache.resetQueries({
+      predicate: ({ queryKey: [kind, , scope, searchSource] }) =>
+        kind === 'today' ||
+        (kind === 'search' && (searchSource === source || searchSource === 'all')) ||
+        (kind === 'radio' && (scope === source || scope === 'all')),
+    })
+  }, [source, id])
+}
+
 function App() {
   const tr = useText()
   const failed = useLanguage((s) => s.failed)
@@ -216,34 +276,17 @@ function App() {
   useEffect(() => {
     if (panel !== 'login') setRoomLogin(false)
   }, [panel])
-  const accountId = account.data && String(account.data.str_musicid ?? account.data.musicid ?? account.data.userId ?? '')
-  const previousAccount = useRef(accountId)
+  const accountId = account.id
+  useAccountChanges('qq', accountId)
+  useAccountChanges('netease', netease.id)
   const [refreshFailed, setRefreshFailed] = useState(false)
-  useLayoutEffect(() => {
-    // A pending QR status check is not a confirmed account change.
-    if (accountId === undefined) return
-    const previous = previousAccount.current
-    previousAccount.current = accountId
-    if (previous == null || previous === accountId) return
-    if (useRoom.getState().room || useRoom.getState().pending) {
-      resetRoom()
-      if (accountId === null) useRoom.setState({ needsLogin: true, error: '登入狀態已失效，請重新登入。' })
-    }
-    for (const key of ['library', 'likes', 'own', 'radio']) {
-      if (accountId === null && (key === 'library' || key === 'likes'))
-        cache.removeQueries({ queryKey: [key, 'qq'] })
-      else void cache.resetQueries({ queryKey: [key] })
-    }
-  }, [accountId])
   const { refetch } = account
-  const refetchNetease = netease.refetch
   useEffect(() => {
     return window.onAccountChanged?.(() => {
-      void cache.cancelQueries({ queryKey: ['account'] })
+      void cache.cancelQueries({ queryKey: ['account', 'qq'] })
       void refetch()
-      void refetchNetease()
     })
-  }, [refetch, refetchNetease])
+  }, [refetch])
   useEffect(() => {
     const controller = new AbortController()
     let lastCheck = 0
@@ -262,8 +305,7 @@ function App() {
         await api('/login/refresh', {}, retry ? { retry: true } : {}, controller.signal)
         if (!controller.signal.aborted) setRefreshFailed(false)
       } catch (error) {
-        if (controller.signal.aborted || generation !== cache.getQueryState(['account', 'qq'])?.dataUpdateCount)
-          return
+        if (controller.signal.aborted || generation !== cache.getQueryState(['account', 'qq'])?.dataUpdateCount) return
         if (error instanceof LoginRequired) {
           void cache.cancelQueries({ queryKey: ['account', 'qq'] })
           cache.setQueryData(['account', 'qq'], { profile: null })
@@ -284,7 +326,10 @@ function App() {
         return
       }
       await refresh(true)
-      if (!controller.signal.aborted && (account.retryable || cache.getQueryState(['account', 'qq'])?.status === 'error'))
+      if (
+        !controller.signal.aborted &&
+        (account.retryable || cache.getQueryState(['account', 'qq'])?.status === 'error')
+      )
         void refetch()
     }
     void refresh()
@@ -332,7 +377,6 @@ function App() {
     }
     const keyboard = (e: KeyboardEvent) => {
       document.documentElement.dataset.input = 'keyboard'
-      if (e.key === 'Escape') setNav(false)
       if (
         e.isComposing ||
         e.altKey ||
@@ -341,6 +385,7 @@ function App() {
         document.querySelector('.update-notice[open],.lyric-picker[open],:popover-open')
       )
         return
+      if (e.key === 'Escape') setNav(false)
       if (e.key === 'Escape' && !usePlayer.getState().panel) usePlayer.setState({ rail: '' })
       if ((e.ctrlKey || e.metaKey) && e.key === ',' && usePlayer.getState().panel !== 'login') {
         e.preventDefault()
@@ -384,20 +429,24 @@ function App() {
   async function logout(source: Source) {
     if (source === 'netease') {
       await api('/netease/logout', undefined, {})
-      cache.removeQueries({ queryKey: ['library', source] })
-      cache.removeQueries({ queryKey: ['likes', source] })
     } else {
       if (useRoom.getState().joined) await closeRoom()
       resetRoom()
       await api('/logout')
-      void play([], -1)
-      cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
     }
-    location.hash = 'home'
-    void cache.cancelQueries({ queryKey: ['account', source] })
+    const { tracks, index } = usePlayer.getState()
+    const playing = tracks[index]
+    if (playing && !playing.local && (playing.source ?? 'qq') === source) void play([], -1)
+    if ((kind === 'own' || kind === 'hearts') && (params.get('source') ?? 'qq') === source) location.hash = 'library'
+    await cache.cancelQueries({ queryKey: ['account', source] })
     cache.setQueryData(['account', source], { profile: null })
-    cache.removeQueries({ queryKey: ['account-detail', source] })
-    await cache.invalidateQueries({ queryKey: ['account', source] })
+    cache.removeQueries({
+      predicate: ({ queryKey: [kind, id] }) =>
+        (kind === 'lyrics' || kind === 'lyric-choice') &&
+        typeof id === 'string' &&
+        !id.startsWith('blob:') &&
+        id.startsWith('netease:') === (source === 'netease'),
+    })
   }
   const warning = account.isError
     ? '暫時無法確認登入狀態。'
@@ -434,12 +483,23 @@ function App() {
             <FolderOpen />
             {tr('本機音樂')}
           </a>
+          {platforms.map((source) => (
+            <SidebarPlaylists
+              key={source}
+              source={source}
+              selected={
+                ['own', 'playlist'].includes(kind) && (params.get('source') ?? 'qq') === source
+                  ? params.get('id') || ''
+                  : ''
+              }
+            />
+          ))}
         </nav>
         <div className="account">
           {platforms.map((s) => {
             const status = s === 'netease' ? netease : account
             return (
-              <div className="account-row" key={s}>
+              <div className="account-row" key={s} data-source={s}>
                 {status.data ? (
                   <AccountCard
                     source={s}
@@ -502,6 +562,16 @@ function App() {
             )}
           </p>
         )}
+        {(netease.isError || netease.warning) && (
+          <p role="status" className="account-warning">
+            {tr(netease.isError ? '無法確認網易雲音樂登入狀態。' : `網易雲音樂：${netease.warning}`)}{' '}
+            {netease.isError && (
+              <button disabled={netease.isFetching} onClick={() => netease.refetch()}>
+                {tr('再試一次')}
+              </button>
+            )}
+          </p>
+        )}
         <article key={hash}>
           <Page kind={kind} params={params} />
         </article>
@@ -529,7 +599,7 @@ function App() {
       {panel === 'login' &&
         (loginSource === 'netease' ? (
           <Suspense fallback={<Feedback error={null} />}>
-            <NeteaseLogin fromRoom={roomLogin} />
+            <NeteaseLogin />
           </Suspense>
         ) : (
           <Login fromRoom={roomLogin} />

@@ -42,6 +42,15 @@ test('a fresh store reads the latest private ciphertext and can clear it while l
   assert.equal(await store.load(), null)
 })
 
+test('both accounts survive restart and clearing NetEase preserves QQ', async (t) => {
+  const { directory, store, safeStorage } = await fixture(t)
+  const cloud = createAccountStore(directory, safeStorage, 'netease.enc')
+  await Promise.all([store.save({ name: 'qq' }), cloud.save({ name: 'cloud' })])
+  assert.deepEqual(await createAccountStore(directory, safeStorage, 'netease.enc').load(), { name: 'cloud' })
+  await cloud.clear()
+  assert.deepEqual(await createAccountStore(directory, safeStorage).load(), { name: 'qq' })
+})
+
 test('unavailable or insecure storage refuses reads and writes without replacing the file', async (t) => {
   const { file, safeStorage, store } = await fixture(t)
   await store.save({ original: true })

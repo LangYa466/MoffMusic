@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Search, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api, type Song } from './catalog'
+import { api, songKey, sources, type Song } from './catalog'
 import { useText } from './language'
 import { lyrics, type LyricChoice, type LyricSheet } from './lyrics'
 import { Feedback } from './shared'
@@ -18,13 +18,14 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
   const [keyword, setKeyword] = useState('')
   const [selecting, setSelecting] = useState<LyricChoice>()
   const [error, setError] = useState('')
+  const source = track.local ? 'local' : (track.source ?? 'qq')
   const matches = useInfiniteQuery({
-    queryKey: ['lyric-search', keyword],
+    queryKey: ['lyric-search', source, keyword],
     initialPageParam: 1,
     enabled: !!keyword,
     networkMode: 'always',
     queryFn: async ({ pageParam, signal }): Promise<{ items: Match[]; more: boolean }> => {
-      const { items, more } = await api('/lyrics/search', { q: keyword, page: pageParam }, undefined, signal)
+      const { items, more } = await api('/lyrics/search', { q: keyword, page: pageParam, source }, undefined, signal)
       return { items, more }
     },
     getNextPageParam: (last, pages) => (last.more ? pages.length + 1 : undefined),
@@ -41,12 +42,14 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
 
   async function select(choice: LyricChoice) {
     if (pending.current) return
+    if (choice === sheet?.choice && !autoMatch) return close()
     const request = new AbortController()
     pending.current = request
     setSelecting(choice)
     setError('')
-    const queryKey = ['lyrics', track.mid]
-    const selection = ['lyric-choice', track.mid]
+    const key = songKey(track)
+    const queryKey = ['lyrics', key]
+    const selection = ['lyric-choice', key]
     try {
       if (choice === 'auto') {
         cache.removeQueries({ queryKey: selection })
@@ -55,7 +58,7 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
         return
       }
       const next =
-        choice === 'original' && sheet?.source === 'QQ 音樂'
+        choice === 'original' && sheet?.source === sources[track.source ?? 'qq']
           ? { ...sheet, choice }
           : await lyrics(track, request.signal, choice)
       if (request.signal.aborted) return
@@ -71,7 +74,8 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
       if (!request.signal.aborted) setSelecting(undefined)
     }
   }
-  const original = track.local ? '使用本機歌詞' : '使用 QQ 音樂歌詞'
+  const original = track.local ? '使用本機歌詞' : `使用 ${sources[track.source ?? 'qq']}歌詞`
+  const autoMatch = !track.local
   const busy = selecting !== undefined
   return createPortal(
     <dialog
@@ -102,7 +106,7 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
         <label className="search">
           <Search size={16} />
           <input
-            aria-label={tr('搜尋 AMLL 的 QQ 音樂歌詞')}
+            aria-label={tr('搜尋 AMLL 歌詞')}
             placeholder={tr('歌名、歌手或歌詞')}
             type="search"
             value={input}
@@ -120,7 +124,15 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
           {tr('搜尋')}
         </button>
       </form>
-      {!keyword && <p>{tr('僅列出 AMLL 歌詞庫中有對應 QQ 音樂歌曲的版本。')}</p>}
+      {!keyword && (
+        <p>
+          {tr(
+            source === 'local'
+              ? '搜尋 AMLL 歌詞庫，選擇符合本機錄音的版本。'
+              : `僅列出 AMLL 歌詞庫中有對應 ${sources[source]}歌曲的版本。`,
+          )}
+        </p>
+      )}
       {!keyword && sheet?.authors && (
         <p>
           {tr('歌詞製作')} · {sheet.authors}
@@ -171,9 +183,9 @@ export default function LyricPicker({ track, sheet, close }: { track: Song; shee
       {busy && <p role="status">{tr('載入歌詞中…')}</p>}
       <div className="lyric-defaults">
         <button onClick={() => select('auto')} disabled={busy} aria-pressed={sheet?.choice === 'auto'}>
-          {tr(track.local ? original : '自動選擇')}
+          {tr(autoMatch ? '自動選擇' : original)}
         </button>
-        {!track.local && (
+        {autoMatch && (
           <button onClick={() => select('original')} disabled={busy} aria-pressed={sheet?.choice === 'original'}>
             {tr(original)}
           </button>

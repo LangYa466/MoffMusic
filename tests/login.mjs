@@ -9,7 +9,7 @@ const errors = []
 page.on('pageerror', (error) => errors.push(error.message))
 const initial = Promise.withResolvers()
 const stale = Promise.withResolvers()
-const account = page.locator('.account')
+const account = page.locator('.account-row[data-source="qq"]')
 const notify = () => page.evaluate(() => window.dispatchEvent(new Event('account-change')))
 const first = { str_musicid: '1', nickname: '聽眾甲' }
 const second = { str_musicid: '2', nickname: '聽眾乙' }
@@ -29,6 +29,8 @@ try {
     if (url.origin !== new URL(base).origin) return route.abort()
     if (!url.pathname.startsWith('/api/')) return route.continue()
     switch (url.pathname) {
+      case '/api/netease/status':
+        return route.fulfill({ json: { profile: null } })
       case '/api/login/status':
         await initial.promise
         if (statusFailed) return route.fulfill({ status: 503 })

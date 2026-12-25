@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { isInviteUrl } from '../listen-links.mjs'
 import { api, LoginRequired, RoomRequestError, song, type Song } from './catalog.ts'
 import { parseRoomInput } from './listen-links.ts'
-import { cachedRoomTrack, resolveRoomTrack } from './room-match.ts'
+import { cachedRoomTrack, matchTrack } from './room-match.ts'
 
 const roomModes = ['列表循環', '單曲循環', '隨機播放'] as const
 type RoomSong = Song & { songType?: number }
@@ -16,6 +16,7 @@ export type RoomState = {
   owner: boolean
   syncing: boolean
   error: string
+  matching: string
   needsLogin: boolean
   draft: string
   members: number
@@ -48,6 +49,7 @@ const initial: RoomState = {
   owner: false,
   syncing: false,
   error: '',
+  matching: '',
   needsLogin: false,
   draft: '',
   members: 0,
@@ -114,9 +116,12 @@ let reading = false
 let lastMediaAt = 0
 let failures = 0
 let mediaRetryAt = 0
+let lookup: AbortController | undefined
 
 // Invalidate all work, including responses from a previous visit to the same room.
 export function resetRoom() {
+  lookup?.abort()
+  lookup = undefined
   clearTimeout(timer)
   pendingInvite = undefined
   operations = []
@@ -166,24 +171,11 @@ export function canShare(track: Song | undefined): boolean {
   return !!track && !track.local && track.source !== 'netease' && Number.isSafeInteger(track.id) && track.id > 0
 }
 
-/** 網易雲歌曲需要先配對 QQ 音樂的對應版本才能進入房間。 */
 export function canStartRoom(track: Song | undefined): boolean {
-  return canShare(track) || (!!track && !track.local && track.source === 'netease')
-}
-
-function shareable(track: Song): RoomSong | undefined {
-  if (canShare(track)) return track
-  return cachedRoomTrack(track)
-}
-
-function shareableQueue(tracks: Song[]): RoomSong[] | undefined {
-  const queue: RoomSong[] = []
-  for (const track of tracks) {
-    const mapped = shareable(track)
-    if (!mapped) return undefined
-    queue.push(mapped)
-  }
-  return queue
+  return (
+    canShare(track) ||
+    (!!track && !track.local && track.source === 'netease' && Number.isSafeInteger(track.id) && track.id > 0)
+  )
 }
 
 export function roomQueue(data: RoomData): RoomSong[] {
@@ -376,37 +368,44 @@ export async function createRoom(options: CreateRoomOptions): Promise<boolean> {
   const selected = options.index ?? 0
   const source = options.songs[selected]
   if (!canStartRoom(source)) {
-    setRoom({ error: '請先選一首 QQ 音樂的歌曲，再建立房間。' })
+    setRoom({ error: '請先選一首 QQ 音樂或網易雲音樂的歌，再建立房間。' })
     return false
   }
   setRoom({ pending: 'create', error: '', needsLogin: false })
   const started = roomState().session
-  let current: Song | undefined
-  try {
-    current = await resolveRoomTrack(source)
-  } catch (error) {
-    if (roomState().session !== started) return false
-    failed(error, '無法配對 QQ 音樂版本，請稍後再試。')
-    return false
-  }
-  if (roomState().session !== started || roomState().pending !== 'create') return false
-  if (!current) {
-    setRoom({ pending: '', error: `《${source.name}》在 QQ 音樂找不到對應版本，無法一起聽。` })
-    return false
+  let current = source
+  if (source.source === 'netease') {
+    lookup = new AbortController()
+    try {
+      const matched = await matchTrack(source, 'qq', lookup.signal)
+      if (roomState().session !== started) return false
+      if (!matched) {
+        setRoom({ pending: '', error: `無法確認《${source.name}》的 QQ 音樂版本，請改選其他歌曲。` })
+        return false
+      }
+      current = matched
+    } catch (error) {
+      if (roomState().session === started) failed(error, '無法配對 QQ 音樂版本，請稍後再試。')
+      return false
+    } finally {
+      if (roomState().session === started) lookup = undefined
+    }
   }
   // Keep the current occurrence inside the 1,000-song window, even with duplicates and local tracks.
-  const tracks: Song[] = []
-  let index = 0
-  for (const [i, track] of options.songs.entries()) {
-    const mapped = i === selected ? current : shareable(track)
-    if (!mapped) continue
-    if (i === selected) index = tracks.length
-    tracks.push(mapped)
-    if (i >= selected && tracks.length >= MAX_QUEUE) break
+  const queue: Song[] = []
+  for (let i = selected - 1; i >= 0 && queue.length < MAX_QUEUE - 1; i--) {
+    const track = options.songs[i]
+    const mapped = canShare(track) ? track : cachedRoomTrack(track)
+    if (mapped) queue.push(mapped)
   }
-  const start = Math.max(0, tracks.length - MAX_QUEUE)
-  const queue = start ? tracks.slice(start) : tracks
-  index -= start
+  queue.reverse()
+  const index = queue.length
+  queue.push(current)
+  for (let i = selected + 1; i < options.songs.length && queue.length < MAX_QUEUE; i++) {
+    const track = options.songs[i]
+    const mapped = canShare(track) ? track : cachedRoomTrack(track)
+    if (mapped) queue.push(mapped)
+  }
   const position = Number.isFinite(options.position) ? Math.max(0, options.position ?? 0) : 0
   const playMode = options.shuffle ? 2 : options.mode === '單曲循環' ? 1 : 0
   const playing = options.playing !== false
@@ -505,7 +504,9 @@ export async function closeRoom() {
   if (pending === 'quit') return
   if (!room) return resetRoom()
   clearTimeout(timer)
-  setRoom({ pending: 'quit', error: '' })
+  lookup?.abort()
+  lookup = undefined
+  setRoom({ pending: 'quit', error: '', matching: '' })
   try {
     await call('quit', { showID: room })
     if (session === roomState().session) resetRoom()
@@ -599,7 +600,7 @@ async function sendOperations(showID: string, previous: RoomState) {
       const sample = data.songPlayingInfo ?? data.songInfo
       if (
         !operations.length &&
-        operation.cmd === 4 &&
+        (operation.cmd === 4 || operation.cmd === 1) &&
         sample?.playStatus === 0 &&
         sample.playingSongInfo?.songID === operation.songPlaying?.songID &&
         roomState().playingFlag
@@ -707,19 +708,68 @@ function selection(track: RoomSong, index: number): Selection {
   return { songID: track.id, songType, ...(index >= 0 && { songIndex: index }) }
 }
 
+// Resolve only additions, not the entire QQ queue. Never replace a newer queue with
+// the snapshot on which an asynchronous edit was based.
+async function matchAction(action: Extract<RoomReport, { type: 'queue' | 'song' }>, before: RoomState) {
+  const request = new AbortController()
+  lookup = request
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25000)])
+  const tracks = action.type === 'queue' ? action.tracks.slice() : [action.song]
+  setRoom({ matching: '正在配對 QQ 音樂版本…', error: '' })
+  try {
+    for (const [i, track] of tracks.entries()) {
+      if (canShare(track)) continue
+      const matched = await matchTrack(track, 'qq', signal)
+      if (request.signal.aborted) return
+      if (!matched) {
+        setRoom({ error: `無法確認《${track.name}》的 QQ 音樂版本，房間歌單未更新。` })
+        return
+      }
+      tracks[i] = matched
+    }
+    const current = roomState()
+    if (
+      before.session !== current.session ||
+      before.playing?.id !== current.playing?.id ||
+      before.queueIndex !== current.queueIndex ||
+      before.playVersion !== current.playVersion ||
+      (action.type === 'queue' &&
+        (before.mediaVersion !== current.mediaVersion ||
+          before.queue.length !== current.queue.length ||
+          before.queue.some((track, i) => track.id !== current.queue[i].id)))
+    ) {
+      setRoom({ error: '配對期間房間已更新，請重新選歌。' })
+      return
+    }
+    reportAction(action.type === 'queue' ? { ...action, tracks } : { type: 'song', song: tracks[0] })
+  } catch (error) {
+    if (!request.signal.aborted) failed(error, '無法配對 QQ 音樂版本，請稍後再試。')
+  } finally {
+    if (lookup === request) {
+      lookup = undefined
+      setRoom({ matching: '' })
+    }
+  }
+}
+
 export function reportAction(action: RoomReport, position?: number) {
   const state = roomState()
   if (!state.room || !state.joined || !state.syncing || state.pending) return
+  if (lookup) {
+    lookup.abort()
+    lookup = undefined
+    setRoom({ matching: '' })
+  }
   let operation: Operation
   if (action.type === 'queue') {
-    const { index } = action
-    const tracks = shareableQueue(action.tracks)
-    if (!tracks) {
-      setRoom({ error: '網易雲歌曲需要先在 QQ 音樂找到對應版本，才能加入房間歌單。' })
-      return
-    }
+    const { index, tracks } = action
     if (!tracks[index] || tracks.length > MAX_QUEUE || state.mediaVersion < 0) {
       setRoom({ error: '無法更新房間歌單，請確認歌單與歌曲後重試。' })
+      return
+    }
+    if (!tracks.every(canShare)) {
+      if (tracks.every(canStartRoom)) void matchAction(action, state)
+      else setRoom({ error: '房間歌單無法加入本機歌曲或缺少識別碼的歌曲。' })
       return
     }
     const songList = tracks.map(selection)
@@ -734,10 +784,10 @@ export function reportAction(action: RoomReport, position?: number) {
       ...(changed && { offset: 0, anchorAt: Date.now() }),
     })
   } else if (action.type === 'song') {
-    const track = shareable(action.song)
-    if (!track) {
-      if (action.song.source === 'netease')
-        setRoom({ error: `《${action.song.name}》在 QQ 音樂找不到對應版本，無法一起聽。` })
+    const track = action.song
+    if (!canShare(track)) {
+      if (canStartRoom(track)) void matchAction(action, state)
+      else setRoom({ error: track.local ? '請先離開房間再播放本機音樂。' : '歌曲缺少識別碼，無法一起聽。' })
       return
     }
     const queueIndex =

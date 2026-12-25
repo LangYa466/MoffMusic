@@ -1,5 +1,16 @@
 import { create } from 'zustand'
-import { api, LoginRequired, PlaybackUnavailable, song, stream, type Group, type Song, type Source } from './catalog.ts'
+import {
+  api,
+  LoginRequired,
+  PlaybackUnavailable,
+  song,
+  songKey,
+  sources,
+  stream,
+  type Group,
+  type Song,
+  type Source,
+} from './catalog.ts'
 import { station } from './music.ts'
 import type { RoomReport } from './listen.ts'
 import { modes, moveAt, removeAt, step, type Queue } from './queue.ts'
@@ -97,7 +108,7 @@ type RoomTarget = { playing: boolean; position: () => number }
 let target: RoomTarget | undefined
 let startPosition: (() => number) | undefined
 let pending: AbortController | undefined
-let loginResume = false
+let loginResume: Source | undefined
 let previewing = false
 let roomActive = false
 let context: AudioContext | undefined
@@ -148,7 +159,10 @@ function mediaInfo() {
   const info = track
     ? {
         // Room songs have a numeric ID before the playback MID is resolved.
-        id: !track.local && Number.isSafeInteger(track.id) && track.id > 0 ? `qq:${track.id}` : track.mid,
+        id:
+          !track.local && Number.isSafeInteger(track.id) && track.id > 0
+            ? `${track.source ?? 'qq'}:${track.id}`
+            : songKey(track),
         title: t(track.name),
         artists: track.artists.map((a) => t(a.name)),
         album: t(track.album.name),
@@ -222,13 +236,15 @@ async function appendPage(current: Feed) {
     const page = await station(current.group, current.page, current.controller.signal, current.scope)
     if (feed !== current) return
     const { tracks } = state()
-    const seen = new Set(tracks.map((t) => t.mid))
+    const seen = new Set(tracks.map(songKey))
     const added = page.tracks.filter((t) => {
-      if (seen.has(t.mid)) return false
-      seen.add(t.mid)
+      const key = songKey(t)
+      if (seen.has(key)) return false
+      seen.add(key)
       return true
     })
     current.page++
+    current.scope = page.nextScope
     if (!page.more) feed = undefined
     if (added.length) update({ tracks: tracks.concat(added) })
   } catch (error) {
@@ -250,7 +266,8 @@ export function play(tracks: Song[], index = 0, history: number[] = [], autoplay
 }
 
 export function hasSongMid(track: Song) {
-  if (track.source === 'netease') return /^\d+$/.test(track.mid)
+  if (track.source === 'netease')
+    return Number.isSafeInteger(track.id) && track.id > 0 && track.mid === String(track.id)
   return typeof track.mid === 'string' && /^[A-Za-z0-9]{1,64}$/.test(track.mid) && track.mid !== String(track.id)
 }
 
@@ -266,11 +283,11 @@ async function playCurrent(
   let track = tracks[index]
   target = room
   startPosition = autoplay ? (room?.position ?? (position ? () => position : undefined)) : undefined
-  const resolve = !!track && !track.local && !hasSongMid(track) && (autoplay || !!room)
+  const resolve = !!track && !track.local && track.source !== 'netease' && !hasSongMid(track) && (autoplay || !!room)
   pending?.abort()
   pending = track ? new AbortController() : undefined
   const request = pending
-  loginResume = false
+  loginResume = undefined
   previewing = false
   audio.pause()
   audio.removeAttribute('src')
@@ -312,32 +329,33 @@ async function playCurrent(
     try {
       playback = await stream(track, request.signal, quality)
     } catch (error) {
-      if (request.signal.aborted) throw error
+      if (request.signal.aborted || track.source === 'netease' || roomActive) throw error
       if (!(error instanceof LoginRequired || error instanceof PlaybackUnavailable)) throw error
+      // Joining a room must replace even an in-flight preview of the same track.
+      previewing = true
       playback = await stream(track, request.signal, quality, true).catch(() => {
         throw error
       })
-      if (!playback.preview) throw error
     }
     if (request.signal.aborted) return
     previewing = !!playback.preview
     audio.src = playback.url
     playbackSettings()
     await audio.play()
+    if (request.signal.aborted) return
     if (playback.preview) {
       const length = playback.durationMs ? playback.durationMs / 1000 : audio.duration
       const seconds = Number.isFinite(length) ? Math.round(length) : 0
-      const membership = track.source === 'netease' ? '黑膠 VIP' : 'SVIP'
+      const provider = sources[track.source ?? 'qq']
       update({
-        notice: seconds
-          ? `試聽《${track.name}》：未登入或沒有${membership}，僅提供 ${seconds} 秒試聽`
-          : `試聽《${track.name}》：未登入或沒有${membership}，僅提供試聽`,
+        notice: `${provider}僅提供《${track.name}》${seconds > 0 ? ` ${seconds} 秒` : ''}試聽`,
       })
     }
   } catch (error) {
     if (request.signal.aborted) return
-    loginResume = error instanceof LoginRequired
-    if (error instanceof LoginRequired) useLoginTarget.setState({ source: error.source })
+    if (!audio.getAttribute('src')) previewing = false
+    loginResume = error instanceof LoginRequired ? error.source : undefined
+    if (loginResume) useLoginTarget.setState({ source: loginResume })
     update({
       loading: false,
       playing: false,
@@ -351,11 +369,15 @@ async function playCurrent(
     })
   }
 }
-export function loginComplete() {
+export function loginComplete(source: Source) {
   update({ panel: '' })
-  if (!loginResume) return
+  const { tracks, index, history, position, playing, loading } = state()
+  if (previewing && (tracks[index]?.source ?? 'qq') === source) {
+    void playCurrent(tracks, index, history, playing || loading || audio.ended, undefined, audio.ended ? 0 : position)
+    return
+  }
+  if (loginResume !== source) return
   if (!target) return toggle()
-  const { tracks, index, history } = state()
   void playCurrent(tracks, index, history, target.playing, target)
 }
 export function toggle() {
@@ -400,7 +422,7 @@ function pause() {
   waiting++
   pending?.abort()
   startPosition = undefined
-  loginResume = false
+  loginResume = undefined
   audio.pause()
   update({ loading: false, playing: false, position: playbackPosition() })
 }
@@ -410,7 +432,7 @@ export function releaseRoomPlayback() {
   roomActive = false
   target = undefined
   startPosition = undefined
-  loginResume = false
+  loginResume = undefined
   if (state().loading) pause()
   playbackSettings()
   syncTransport()
@@ -433,6 +455,8 @@ export function followRoomTrack(tracks: Song[], index: number, room: RoomTarget)
     !current ||
     !track ||
     current.local ||
+    previewing ||
+    (current.source ?? 'qq') !== (track.source ?? 'qq') ||
     current.id !== track.id ||
     (hasSongMid(track) && current.mid !== track.mid)
   ) {

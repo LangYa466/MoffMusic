@@ -276,7 +276,7 @@ function LyricsSettings() {
       <Switch label="柔化非目前行" checked={p.lyricBlur} change={(lyricBlur) => configure({ lyricBlur })} />
       <Switch label="使用封面背景" checked={p.artwork} change={(artwork) => configure({ artwork })} />
       <Switch
-        label="僅使用 QQ 音樂原詞"
+        label="僅使用原平台歌詞"
         checked={p.qqLyricsOnly}
         change={(qqLyricsOnly) => configure({ qqLyricsOnly })}
       />
@@ -284,7 +284,7 @@ function LyricsSettings() {
         {tr(
           p.qqLyricsOnly
             ? '不查詢第三方歌詞庫。本機歌曲仍使用本機歌詞。'
-            : '自動選用對應 QQ 音樂的 AMLL 逐字歌詞，找不到時使用 QQ 音樂原詞。按放大鏡可改選版本。',
+            : 'QQ 音樂與網易雲音樂會先顯示原詞，再比對 AMLL 逐字歌詞。按放大鏡可改選版本。',
         )}
       </small>
       <div className="about-links">

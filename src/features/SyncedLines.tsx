@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Languages, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { songKey } from '../catalog'
 import { useText } from '../language'
 import { configure, useMotion, usePreferences } from '../preferences'
 import { displayLines, lyrics, type LyricChoice, type LyricSheet } from '../lyrics'
@@ -60,12 +61,13 @@ function TimedLines({ sheet }: { sheet: LyricSheet }) {
 export default function SyncedLines({ tools }: { tools: HTMLElement | null }) {
   const track = usePlayer((s) => s.tracks[s.index])
   const [picking, setPicking] = useState(false)
-  const qqOnly = usePreferences((s) => s.qqLyricsOnly)
+  const originalOnly = usePreferences((s) => s.qqLyricsOnly)
+  const id = songKey(track)
   const { data, error, refetch } = useQuery({
-    queryKey: qqOnly ? ['lyrics', track.mid, 'original'] : ['lyrics', track.mid],
+    queryKey: originalOnly ? ['lyrics', id, 'original'] : ['lyrics', id],
     queryFn: async ({ client, signal, queryKey }) => {
-      const key = ['lyric-choice', track.mid]
-      const choice = qqOnly ? 'original' : client.getQueryData<LyricChoice>(key)
+      const key = ['lyric-choice', id]
+      const choice = originalOnly ? 'original' : client.getQueryData<LyricChoice>(key)
       if (typeof choice !== 'number') {
         return lyrics(track, signal, choice, (original) => {
           // Keep the preview across view changes, but retry matching if the request was interrupted.
@@ -78,7 +80,7 @@ export default function SyncedLines({ tools }: { tools: HTMLElement | null }) {
       } catch {
         signal.throwIfAborted()
         client.removeQueries({ queryKey: key })
-        return lyrics(track, signal, 'original')
+        return lyrics(track, signal, track.local ? 'auto' : 'original')
       }
     },
     networkMode: 'always',
@@ -100,7 +102,7 @@ export default function SyncedLines({ tools }: { tools: HTMLElement | null }) {
       {tools &&
         createPortal(
           <>
-            {!qqOnly && (
+            {!originalOnly && (
               <button title={tr('搜尋歌詞')} aria-haspopup="dialog" onClick={() => setPicking(true)}>
                 <Search size={16} />
               </button>
@@ -117,7 +119,7 @@ export default function SyncedLines({ tools }: { tools: HTMLElement | null }) {
           </>,
           tools,
         )}
-      {!qqOnly && picking && <LyricPicker track={track} sheet={data} close={() => setPicking(false)} />}
+      {!originalOnly && picking && <LyricPicker track={track} sheet={data} close={() => setPicking(false)} />}
     </div>
   )
 }

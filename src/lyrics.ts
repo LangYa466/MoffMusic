@@ -263,7 +263,20 @@ function alignRecording(lines: LyricLine[], original: LyricLine[]) {
   return lines.every(usable)
 }
 
-async function qqLyrics(track: Song, signal: AbortSignal, choice: LyricChoice): Promise<LyricSheet> {
+async function platformLyrics(track: Song, signal: AbortSignal, choice: LyricChoice): Promise<LyricSheet> {
+  if (track.source === 'netease') {
+    const { lrc, yrc, tlyric, romalrc } = await neteaseLyric(String(track.id), signal)
+    signal.throwIfAborted()
+    // Invalid YRC must not let a translation displace a usable original.
+    const timed = yrc && wordTimings(yrc, track.duration)
+    if (timed && timed.length) {
+      align(timed, auxiliaryLines(tlyric), 'translatedLyric')
+      align(timed, auxiliaryLines(romalrc), 'romanLyric')
+      return { lines: timed, plain: '', source: '網易雲音樂', choice }
+    }
+    const lines = parseLyrics(lrc, tlyric, track.duration, romalrc)
+    return { lines, plain: lines.length ? '' : text(lrc), source: '網易雲音樂', choice }
+  }
   const { response } = await api('/getLyric', { songmid: track.mid, trans: 1 }, undefined, signal)
   const input = typeof response?.lyric === 'string' ? response.lyric : ''
   const lines = parseLyrics(input, response?.trans, track.duration, response?.roma)
@@ -277,13 +290,12 @@ export async function lyrics(
   onOriginal?: (sheet: LyricSheet) => void,
 ): Promise<LyricSheet> {
   signal.throwIfAborted()
-  if (typeof choice === 'number' || (!track.local && track.source !== 'netease' && choice === 'auto')) {
-    // Start QQ first. An exact match can still succeed if QQ is slow or unavailable.
-    const original = choice === 'auto' ? qqLyrics(track, signal, choice) : undefined
+  if (typeof choice === 'number' || (!track.local && choice === 'auto')) {
+    const original = choice === 'auto' ? platformLyrics(track, signal, choice) : undefined
     let matching = true
     original?.then(
-      (qq) => {
-        if (matching && !signal.aborted && (qq.lines.length || qq.plain)) onOriginal?.(qq)
+      (sheet) => {
+        if (matching && !signal.aborted && (sheet.lines.length || sheet.plain)) onOriginal?.(sheet)
       },
       // Propagate the error only if we need the original below.
       () => undefined,
@@ -296,6 +308,8 @@ export async function lyrics(
             ...(track.isrc && { isrc: track.isrc }),
             ...(track.artists?.[0]?.name && { title: track.name, artist: track.artists[0].name }),
           }
+    if (track.local) params.source = 'local'
+    else if (track.source === 'netease') params.source = 'netease'
     let sheet: TimedSheet | undefined
     let verifyTiming = false
     try {
@@ -312,9 +326,9 @@ export async function lyrics(
       matching = false
     }
     if (sheet && (choice !== 'auto' || sheet.lines.some((line) => !line.isBG && line.words.length > 1))) {
-      const qq = verifyTiming ? await original : undefined
+      const reference = verifyTiming ? await original : undefined
       signal.throwIfAborted()
-      if (qq && !alignRecording(sheet.lines, qq.lines)) return qq
+      if (reference && !alignRecording(sheet.lines, reference.lines)) return reference
       if (!track.duration || sheet.lines.every((line) => line.endTime <= track.duration * 1000 + 2000)) {
         return { ...sheet, source: 'AMLL', plain: '', choice }
       }
@@ -347,10 +361,5 @@ export async function lyrics(
     const lines = parseLyrics(input, '', track.duration)
     return { lines, plain: lines.length ? '' : plain || text(input), source: '本機', choice }
   }
-  if (track.source === 'netease') {
-    const { lrc, yrc, tlyric, romalrc } = await neteaseLyric(String(track.id), signal)
-    const lines = parseLyrics(yrc || lrc, tlyric, track.duration, romalrc)
-    return { lines, plain: lines.length ? '' : text(lrc), source: '網易雲音樂', choice }
-  }
-  return qqLyrics(track, signal, choice)
+  return platformLyrics(track, signal, choice)
 }

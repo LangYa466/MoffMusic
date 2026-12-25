@@ -1,49 +1,70 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+// Serialize restoration and persistence so a late write cannot undo logout.
+export function createNeteaseAccount(store, onAccountChange) {
+  let session = null
+  let warning
+  let pending
 
-export function createJsonStore(file) {
+  function update(task) {
+    pending ??= restore()
+    const result = pending.then(task)
+    pending = result.catch(() => {})
+    return result
+  }
+
+  async function restore() {
+    if (!store) return
+    try {
+      const record = await store.load()
+      if (typeof record?.cookie === 'string' && /^MUSIC_U=[^;\s]+$/.test(record.cookie)) session = record
+    } catch {
+      warning = '無法還原網易雲音樂登入資料，請重新登入。'
+    }
+  }
+
+  function clear(expected) {
+    return update(async () => {
+      if (expected && session !== expected) return
+      session = null
+      warning = undefined
+      onAccountChange?.()
+      await store?.clear()
+    })
+  }
+
   return {
     async load() {
-      try {
-        return JSON.parse(await readFile(file, 'utf8'))
-      } catch {
-        return null
-      }
+      pending ??= restore()
+      await pending
+      if (session?.expiresAt != null && (!Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now()))
+        await clear(session)
+      return session
     },
-    async save(record) {
-      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFile(file, JSON.stringify(record), { mode: 0o600 })
+    get warning() {
+      return warning
     },
-    async clear() {
-      await rm(file, { force: true })
+    save(record, current) {
+      return update(async () => {
+        if (!current() || record.expiresAt <= Date.now()) return false
+        let persisted = false
+        if (store) {
+          try {
+            await store.save(record)
+            persisted = true
+          } catch {
+            // Never leave another user's account on disk after switching.
+            await store.clear()
+          }
+          if (!current()) {
+            if (persisted) await store.clear()
+            return false
+          }
+        }
+        warning = persisted ? undefined : '登入資料只會保留到程式關閉。'
+        session = record
+        onAccountChange?.()
+        return true
+      })
     },
-  }
-}
-
-export function createNeteaseAccount(store) {
-  let session = null
-  let restored = null
-  async function load() {
-    if (!restored) {
-      restored = store
-        .load()
-        .then((record) => {
-          if (record && typeof record.cookie === 'string' && record.cookie) session = record
-        })
-        .catch(() => undefined)
-    }
-    await restored
-    return session
-  }
-  return {
-    load,
-    async save(cookie, profile) {
-      session = { cookie, profile }
-      await store.save(session)
-    },
-    async clear() {
-      session = null
-      await store.clear()
-    },
+    clear,
   }
 }

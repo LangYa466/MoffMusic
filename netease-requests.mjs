@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises'
 import { randomBytes, randomInt } from 'node:crypto'
 import { createNeteaseAccount } from './netease-account.mjs'
 import { eapiParams, weapiParams } from './netease-crypto.mjs'
@@ -17,25 +18,13 @@ const device = {
 const searchTypes = { song: 1, album: 10, singer: 100, playlist: 1000 }
 const searchFields = { song: 'songs', album: 'albums', singer: 'artists', playlist: 'playlists' }
 const searchCounts = { song: 'songCount', album: 'albumCount', singer: 'artistCount', playlist: 'playlistCount' }
-const levels = { best: 'lossless', '128': 'standard', '320': 'exhigh', flac: 'lossless' }
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const levels = { best: 'lossless', 128: 'standard', 320: 'exhigh', flac: 'lossless' }
 
 export class NeteaseError extends Error {
   constructor(code, message) {
     super(message || `網易雲音樂無法完成要求（${code}）。`)
     this.code = code
   }
-}
-
-let queue = Promise.resolve()
-function scheduled(task) {
-  const result = queue.then(task, task)
-  queue = result.then(
-    () => wait(PACE),
-    () => wait(PACE),
-  )
-  return result
 }
 
 function anonymousCookie() {
@@ -74,7 +63,125 @@ function header(musicU) {
   }
 }
 
-async function send(path, payload, { method = 'eapi', cookie = '', musicU = '' } = {}) {
+function positive(value) {
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) value = Number(value)
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+function requiredId(value) {
+  const id = positive(value)
+  if (!id) throw new NeteaseError(400, '缺少有效的網易雲音樂識別碼。')
+  return id
+}
+
+function pagination(query, limit) {
+  const page = positive(query.page ?? 1)
+  if (!page || !limit || page * limit > 2147483647) throw new NeteaseError(400, '網易雲音樂分頁參數無效。')
+  return { limit, offset: (page - 1) * limit, next: page + 1 }
+}
+
+function invalidResponse() {
+  throw new NeteaseError(502, '網易雲音樂回傳的資料格式不正確。')
+}
+
+function list(value) {
+  return Array.isArray(value) ? value : invalidResponse()
+}
+
+function text(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+function date(value) {
+  if (!Number.isFinite(value) || !value) return ''
+  return new Date(value).toJSON()?.slice(0, 10) ?? ''
+}
+
+function artist(item) {
+  const picUrl = text(item.picUrl || item.img1v1Url)
+  return { id: positive(item.id), name: text(item.name), ...(picUrl && { picUrl }) }
+}
+
+function album(item) {
+  const name =
+    text(item.artist?.name) ||
+    (Array.isArray(item.artists)
+      ? item.artists
+          .map((a) => text(a?.name))
+          .filter(Boolean)
+          .join('、')
+      : '')
+  return {
+    id: positive(item.id),
+    name: text(item.name),
+    picUrl: text(item.picUrl || item.blurPicUrl),
+    ...(name && { artist: { name } }),
+    ...(date(item.publishTime) && { publishTime: item.publishTime }),
+  }
+}
+
+function song(item) {
+  const artists = item.ar ?? item.artists
+  const aliases = item.alia ?? item.alias
+  const record = item.al ?? item.album
+  const duration = item.dt ?? item.duration
+  return {
+    id: positive(item.id),
+    name: text(item.name),
+    ar: Array.isArray(artists) ? artists.filter(Boolean).map(artist) : [],
+    ...(text(item.isrc) && { isrc: item.isrc }),
+    ...(record && { al: album(record) }),
+    ...(Array.isArray(aliases) && { alia: aliases.filter((a) => typeof a === 'string') }),
+    dt: Number.isFinite(duration) && duration > 0 ? duration : 0,
+    fee: Number(item.fee ?? item.privilege?.fee) || 0,
+  }
+}
+
+function playlist(item) {
+  const count = item.trackCount
+  return {
+    id: positive(item.id),
+    name: text(item.name),
+    coverImgUrl: text(item.coverImgUrl || item.picUrl),
+    ...(Number.isFinite(count) && { trackCount: count }),
+    creator: { nickname: text(item.creator?.nickname || item.creator?.name) },
+    specialType: Number(item.specialType) || 0,
+  }
+}
+
+const formats = { song, album, singer: artist, playlist }
+function items(raw, format) {
+  return list(raw)
+    .filter((item) => positive(item?.id) && text(item.name).trim())
+    .map(format)
+}
+
+function publicProfile(info) {
+  const userId = positive(info?.userId)
+  if (!userId) return null
+  const profile = { userId, nickname: text(info.nickname), avatarUrl: text(info.avatarUrl) }
+  for (const key of ['level', 'listenSongs', 'playlistCount', 'followeds', 'follows']) {
+    if (Number.isFinite(info[key])) profile[key] = info[key]
+  }
+  return profile
+}
+
+function loginRecord(lines) {
+  const line = lines.find((value) => value.startsWith('MUSIC_U='))
+  if (!line) return null
+  const [cookie] = line.split(';', 1)
+  if (!/^MUSIC_U=[^;\s]+$/.test(cookie)) return null
+  const seconds = line.match(/;\s*max-age=(-?\d+)/i)?.[1]
+  const expiresAt = seconds ? Date.now() + Number(seconds) * 1000 : Date.parse(line.match(/;\s*expires=([^;]+)/i)?.[1])
+  if (expiresAt <= Date.now()) return null
+  return { cookie, ...(Number.isFinite(expiresAt) && { expiresAt }) }
+}
+
+async function send(path, payload, method, session, signal) {
+  const pairs = Object.entries(anonymousCookie()).map(([key, value]) => key + '=' + value)
+  if (session) pairs.push(session.cookie)
+  const cookie = pairs.join('; ')
+  const musicU = session?.cookie.slice('MUSIC_U='.length) ?? ''
   const body =
     method === 'eapi'
       ? new URLSearchParams({ params: eapiParams(`/api/${path}`, { ...payload, header: header(musicU) }) })
@@ -88,337 +195,387 @@ async function send(path, payload, { method = 'eapi', cookie = '', musicU = '' }
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body,
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
   })
-  const data = await response.json().catch(() => null)
-  if (!data) throw new NeteaseError(response.status, `網易雲音樂暫時無法使用（${response.status}）。`)
-  return { data, setCookie: response.headers.getSetCookie?.() ?? [] }
+  if (response.status === 401) throw new NeteaseError(301)
+  const data = await response.json().catch((error) => {
+    if (error.name === 'SyntaxError') invalidResponse()
+    throw error
+  })
+  if (!Number.isInteger(data?.code)) invalidResponse()
+  if (data.code === 301 || data.code === 401) throw new NeteaseError(301)
+  const qr = path === 'login/qrcode/client/login'
+  if (!response.ok || (qr ? ![800, 801, 802, 803].includes(data.code) : data.code !== 200)) {
+    throw new NeteaseError(response.ok ? data.code : response.status, text(data.message) || text(data.msg))
+  }
+  if (qr && data.code === 803) return { code: 803, record: loginRecord(response.headers.getSetCookie()) }
+  return data
+}
+
+// Pace request starts, not completions: slow catalog calls must not block playback or QR polling.
+function scheduler() {
+  let queue = Promise.resolve()
+  let next = 0
+  return (signal) => {
+    const slot = queue.then(async () => {
+      signal.throwIfAborted()
+      const delay = next - performance.now()
+      if (delay > 0) await wait(delay, undefined, { signal })
+      next = performance.now() + PACE
+    })
+    queue = slot.catch(() => {})
+    return slot
+  }
 }
 
 function route(handler) {
   return async (req, res) => {
+    const closed = new AbortController()
+    const cancel = () => closed.abort()
+    res.once?.('close', cancel)
+    const signal = AbortSignal.any([closed.signal, AbortSignal.timeout(23000)])
     try {
-      res.json(await handler(req))
+      const result = await handler(req, signal)
+      if (!res.destroyed) res.json(result)
     } catch (error) {
-      const code = error instanceof NeteaseError ? error.code : 0
+      if (res.destroyed) return
+      if (signal.aborted || error.name === 'TimeoutError')
+        return res.status(504).json({ error: '網易雲音樂連線逾時，請稍後再試。' })
+      if (!(error instanceof NeteaseError))
+        return res.status(502).json({ error: '網易雲音樂暫時無法使用，請稍後再試。' })
+      const { code } = error
       if (code === 301) return res.status(401).json({ error: '請登入網易雲音樂，或重新掃碼更新登入狀態。', code })
-      res.status(502).json({ error: error.message || '網易雲音樂暫時無法使用。', code })
+      res.status([400, 404, 409, 429].includes(code) ? code : 502).json({ error: error.message, code })
+    } finally {
+      res.off?.('close', cancel)
     }
   }
 }
 
-export function createNetease({ store, relay }) {
-  const account = createNeteaseAccount(store)
-
-  async function credentials() {
-    const session = await account.load()
-    const pairs = Object.entries(anonymousCookie()).map(([key, value]) => `${key}=${value}`)
-    if (session?.cookie) pairs.push(session.cookie)
-    return {
-      cookie: pairs.join('; '),
-      musicU: session?.cookie?.match(/MUSIC_U=([^;]+)/)?.[1] ?? '',
-    }
+async function songs(call, ids, known = []) {
+  const byId = new Map(known.map((track) => [track.id, track]))
+  const missing = [...new Set(ids.filter((id) => !byId.has(id)))]
+  for (let index = 0; index < missing.length; index += 500) {
+    const chunk = missing.slice(index, index + 500)
+    const data = await call('v3/song/detail', { c: JSON.stringify(chunk.map((id) => ({ id, v: 0 }))) })
+    for (const track of items(data.songs, song)) byId.set(track.id, track)
   }
+  return ids.map((id) => byId.get(id)).filter(Boolean)
+}
 
-  async function call(path, payload, method = 'eapi') {
-    for (let attempt = 0; ; attempt += 1) {
-      const options = { ...(await credentials()), method }
-      const { data } = await scheduled(() => send(path, payload, options))
-      if (attempt < 2 && [400, -460, -462].includes(data.code)) {
-        await wait(1200 * (attempt + 1))
-        continue
+export function createNetease({ store, relay, onAccountChange }) {
+  const account = createNeteaseAccount(store, onAccountChange)
+  const schedule = scheduler()
+  let attempt
+
+  function endpoint(handler) {
+    return route(async (req, signal) => {
+      const session = await account.load()
+      async function ensureCurrent() {
+        if (session !== (await account.load())) throw new NeteaseError(409, '網易雲音樂帳號已變更，請重新整理。')
       }
-      if (data.code !== 200) throw new NeteaseError(data.code, data.message || data.msg)
-      return data
+      async function call(path, payload, method = 'eapi') {
+        await schedule(signal)
+        await ensureCurrent()
+        try {
+          const data = await send(path, payload, method, session, signal)
+          await ensureCurrent()
+          return data
+        } catch (error) {
+          if (session && error instanceof NeteaseError && error.code === 301) await account.clear(session)
+          throw error
+        }
+      }
+      return handler(req, call, positive(session?.profile?.userId), session)
+    })
+  }
+
+  const status = endpoint(async (_, call, uid, session) => {
+    let profile = null
+    if (session) {
+      try {
+        const data = await call('w/nuser/account/get', {})
+        if (!Object.hasOwn(data, 'profile') && data.account !== null) invalidResponse()
+        profile = publicProfile(data.profile)
+        if (!profile || (uid && profile.userId !== uid)) {
+          profile = null
+          await account.clear(session)
+        } else session.profile = profile
+      } catch (error) {
+        if (!(error instanceof NeteaseError && error.code === 301)) throw error
+      }
     }
-  }
+    return { profile, ...(account.warning && { warning: account.warning }) }
+  })
 
-  async function songs(ids) {
-    const result = []
-    for (let index = 0; index < ids.length; index += 200) {
-      const chunk = ids.slice(index, index + 200)
-      const data = await call('v3/song/detail', { c: JSON.stringify(chunk.map((id) => ({ id, v: 0 }))) })
-      result.push(...(data.songs ?? []))
-    }
-    return result
-  }
-
-  const profileFields = [
-    'userId',
-    'nickname',
-    'avatarUrl',
-    'vipType',
-    'level',
-    'listenSongs',
-    'playlistCount',
-    'followeds',
-    'follows',
-    'gender',
-    'province',
-    'city',
-    'signature',
-    'createTime',
-  ]
-  function publicProfile(info) {
-    if (!info) return null
-    return Object.fromEntries(
-      profileFields.flatMap((key) => {
-        const value = info[key]
-        return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
-          ? [[key, value]]
-          : []
-      }),
-    )
-  }
-
-  async function profile() {
-    const data = await call('w/nuser/account/get', {})
-    return publicProfile(data.profile)
-  }
-
-  const handlers = {
-    search: route(async ({ query }) => {
-      const type = String(query.type || 'song')
-      const kind = Object.hasOwn(searchTypes, type) ? type : 'song'
-      const page = Math.max(1, Number(query.page) || 1)
-      const limit = Math.min(50, Math.max(1, Number(query.limit) || 30))
-      const offset = (page - 1) * limit
-      const data = await call('cloudsearch/pc', {
-        s: String(query.keyword || ''),
-        type: searchTypes[kind],
-        limit,
-        offset,
-      })
-      const result = data.result ?? {}
-      const items = result[searchFields[kind]] ?? []
-      const total = Number(result[searchCounts[kind]] ?? 0)
-      return { items, total, more: offset + items.length < total, next: page + 1 }
+  return {
+    search: endpoint(async ({ query }, call) => {
+      const kind = query.type ?? 'song'
+      const keyword = text(query.keyword).trim()
+      if (typeof kind !== 'string' || !Object.hasOwn(searchTypes, kind) || !keyword)
+        throw new NeteaseError(400, '請提供有效的搜尋類型和關鍵字。')
+      const { limit, offset, next } = pagination(query, Math.min(50, positive(query.limit ?? 30)))
+      const data = await call('cloudsearch/pc', { s: keyword, type: searchTypes[kind], limit, offset })
+      const result = data.result
+      if (!result || typeof result !== 'object') invalidResponse()
+      const total = result[searchCounts[kind]]
+      const raw = list(result[searchFields[kind]] ?? (total === 0 ? [] : undefined))
+      const found = items(raw, formats[kind])
+      const more =
+        found.length > 0 &&
+        (typeof result.hasMore === 'boolean'
+          ? result.hasMore
+          : Number.isFinite(total)
+            ? offset + raw.length < total
+            : raw.length === limit)
+      return { items: found, more: !!more, next }
     }),
 
-    collection: route(async ({ query }) => {
-      const kind = String(query.kind || 'playlist')
-      const id = Number(query.id)
-      if (!Number.isSafeInteger(id) || id <= 0) throw new NeteaseError(400, '缺少有效的網易雲音樂識別碼。')
+    collection: endpoint(async ({ query }, call) => {
+      const kind = query.kind ?? 'playlist'
+      const id = requiredId(query.id)
       if (kind === 'album') {
         const data = await call(`v1/album/${id}`, {})
-        const album = data.album ?? {}
+        const info = data.album
+        if (!info) invalidResponse()
         return {
-          name: album.name || '',
-          cover: album.picUrl || album.pic || '',
-          description: album.description || '',
-          published: album.publishTime ? new Date(album.publishTime).toISOString().slice(0, 10) : '',
-          company: album.company || '',
-          artist: album.artist?.name || '',
-          tracks: data.songs ?? [],
-          total: data.songs?.length ?? 0,
+          name: text(info.name),
+          cover: text(info.picUrl || info.blurPicUrl),
+          description: text(info.description),
+          published: date(info.publishTime),
+          company: text(info.company),
+          tracks: items(data.songs, song),
         }
       }
       if (kind === 'artist') {
         const data = await call(`v1/artist/${id}`, {})
-        const artist = data.artist ?? {}
+        const info = data.artist
+        if (!info) invalidResponse()
+        const aliases = Array.isArray(info.alias) ? info.alias : []
         return {
-          name: artist.name || '',
-          cover: artist.picUrl || artist.img1v1Url || '',
-          description: artist.briefDesc || artist.description || '',
-          meta: [artist.trans, ...(artist.alias ?? [])].filter(Boolean).join(' / '),
-          tracks: data.hotSongs ?? [],
-          total: data.hotSongs?.length ?? 0,
+          name: text(info.name),
+          cover: text(info.picUrl || info.img1v1Url),
+          description: text(info.briefDesc || info.description),
+          meta: [info.trans, ...aliases].map(text).filter(Boolean).join(' / '),
         }
       }
-      const data = await call('v6/playlist/detail', { id, n: 1000, s: 0 })
-      const playlist = data.playlist ?? {}
-      let tracks = playlist.tracks ?? []
-      if (!tracks.length && playlist.trackIds?.length) tracks = await songs(playlist.trackIds.map((t) => t.id))
+      if (kind !== 'playlist') throw new NeteaseError(400, '未知的網易雲音樂收藏類型。')
+      const { playlist: info } = await call('v6/playlist/detail', { id, n: 1000, s: 0 })
+      if (!info || (!Array.isArray(info.tracks) && !Array.isArray(info.trackIds))) invalidResponse()
+      const known = items(info.tracks ?? [], song)
+      const ids = list(info.trackIds ?? [])
+        .map((t) => positive(t?.id ?? t))
+        .filter(Boolean)
+      if (info.trackCount > Math.max(ids.length, known.length))
+        throw new NeteaseError(502, '網易雲音樂未提供完整歌單，請稍後再試。')
       return {
-        name: playlist.name || '',
-        cover: playlist.coverImgUrl || '',
-        description: playlist.description || '',
-        owner: playlist.creator?.nickname || '',
-        total: playlist.trackCount ?? tracks.length,
-        tracks,
+        name: text(info.name),
+        cover: text(info.coverImgUrl),
+        description: text(info.description),
+        tracks: ids.length && ids.length >= known.length ? await songs(call, ids, known) : known,
       }
     }),
 
-    artistAlbums: route(async ({ query }) => {
-      const id = Number(query.id)
-      const page = Math.max(1, Number(query.page) || 1)
-      const limit = 24
-      const data = await call(`artist/albums/${id}`, { limit, offset: (page - 1) * limit, total: true })
-      return { items: data.hotAlbums ?? [], more: !!data.more, next: page + 1 }
+    artistAlbums: endpoint(async ({ query }, call) => {
+      const id = requiredId(query.id)
+      const { limit, offset, next } = pagination(query, 24)
+      const data = await call(`artist/albums/${id}`, { limit, offset, total: true })
+      const albums = items(data.hotAlbums, album)
+      return { items: albums, more: albums.length > 0 && !!data.more, next }
     }),
 
-    artistSongs: route(async ({ query }) => {
-      const id = Number(query.id)
-      const page = Math.max(1, Number(query.page) || 1)
-      const limit = 50
+    artistSongs: endpoint(async ({ query }, call) => {
+      const id = requiredId(query.id)
+      const { limit, offset, next } = pagination(query, 50)
       const data = await call('v1/artist/songs', {
         id,
         private_cloud: 'true',
         work_type: 1,
         order: 'hot',
-        offset: (page - 1) * limit,
+        offset,
         limit,
       })
-      return { items: data.songs ?? [], more: !!data.more, next: page + 1 }
+      const tracks = items(data.songs, song)
+      return { items: tracks, more: tracks.length > 0 && !!data.more, next }
     }),
 
-    track: route(async ({ query }) => {
-      const id = Number(query.id)
-      const [track] = await songs([id])
+    track: endpoint(async ({ query }, call) => {
+      const [track] = await songs(call, [requiredId(query.id)])
       if (!track) throw new NeteaseError(404, '找不到這首網易雲音樂歌曲。')
       return { track }
     }),
 
-    url: route(async ({ query }) => {
-      const id = Number(query.id)
-      const level = levels[String(query.quality || 'best')] ?? 'lossless'
-      const data = await call('song/enhance/player/url/v1', {
-        ids: `[${id}]`,
-        level,
-        encodeType: 'flac',
-      })
-      const entry = data.data?.[0]
-      if (!entry?.url) throw new NeteaseError(404, '網易雲音樂未提供這首歌的播放連結。')
+    url: endpoint(async ({ query }, call) => {
+      const id = requiredId(query.id)
+      const quality = query.quality ?? 'best'
+      const level = Object.hasOwn(levels, quality) ? levels[quality] : levels.best
+      const data = await call('song/enhance/player/url/v1', { ids: JSON.stringify([id]), level, encodeType: 'flac' })
+      const entry = list(data.data).find((item) => positive(item?.id) === id)
+      if (!text(entry?.url)) throw new NeteaseError(404, '網易雲音樂未提供這首歌的播放連結。')
       const trial = entry.freeTrialInfo
+      const duration = trial?.end - (trial?.start ?? 0)
       return {
-        url: relay(entry.url, REFERER),
-        level: entry.level || '',
-        type: entry.type || '',
-        ...(trial && { preview: true, durationMs: Number(trial.end) * 1000 }),
+        url: relay(entry.url),
+        ...(trial && { preview: true }),
+        ...(Number.isFinite(duration) && duration > 0 && { durationMs: duration * 1000 }),
       }
     }),
 
-    lyric: route(async ({ query }) => {
-      const id = Number(query.id)
+    lyric: endpoint(async ({ query }, call) => {
+      const id = requiredId(query.id)
       const data = await call('song/lyric', { id, cp: false, tv: 0, lv: 0, rv: 0, kv: 0, yv: 0, ytv: 0, yrv: 0 })
       return {
-        lrc: data.lrc?.lyric || '',
-        yrc: data.yrc?.lyric || '',
-        tlyric: data.tlyric?.lyric || '',
-        romalrc: data.romalrc?.lyric || '',
+        lrc: text(data.lrc?.lyric),
+        yrc: text(data.yrc?.lyric),
+        tlyric: text(data.tlyric?.lyric),
+        romalrc: text(data.romalrc?.lyric),
       }
     }),
 
-    status: route(async () => {
-      const session = await account.load()
-      return { profile: session?.profile ?? null }
+    status,
+
+    qrCreate: route(async (_, signal) => {
+      const current = {}
+      attempt = current
+      await schedule(signal)
+      const data = await send('login/qrcode/unikey', { type: 3 }, 'eapi', null, signal)
+      if (attempt !== current) throw new NeteaseError(409, '登入要求已失效，請更新 QR Code。')
+      if (!text(data.unikey)) throw new NeteaseError(502, '無法取得網易雲音樂登入 QR Code。')
+      current.key = data.unikey
+      current.expiresAt = Date.now() + 5 * 60000
+      return { key: current.key, url: 'https://music.163.com/login?codekey=' + encodeURIComponent(current.key) }
     }),
 
-    detail: route(async () => {
-      const data = await call('w/nuser/account/get', {})
-      return { profile: publicProfile(data.profile) }
-    }),
-
-    qrCreate: route(async () => {
-      const data = await call('login/qrcode/unikey', { type: 3 })
-      if (!data.unikey) throw new NeteaseError(500, '無法取得網易雲音樂登入 QR Code。')
-      return { key: data.unikey, url: `https://music.163.com/login?codekey=${data.unikey}` }
-    }),
-
-    qrCheck: route(async ({ query }) => {
-      const key = String(query.key || '')
+    qrCheck: route(async ({ query }, signal) => {
+      const key = text(query.key)
       if (!key) throw new NeteaseError(400, '缺少登入 QR Code 識別碼。')
-      const options = await credentials()
-      const { data, setCookie } = await scheduled(() =>
-        send('login/qrcode/client/login', { key, type: 3 }, options),
-      )
-      if (data.code === 803) {
-        const musicU = setCookie.map((line) => line.split(';')[0]).find((pair) => pair.startsWith('MUSIC_U='))
-        if (musicU) {
-          await account.save(musicU, null)
-          await account.save(musicU, await profile())
+      const current = attempt
+      const active = () =>
+        current === attempt && current?.key === key && current.expiresAt > Date.now() && !signal.aborted
+      if (!active()) return { code: 800 }
+      if (current.checking) throw new NeteaseError(409, '正在確認登入，請稍候。')
+      current.checking = true
+      try {
+        await schedule(signal)
+        if (!active()) return { code: 800 }
+        const { code, record } = await send('login/qrcode/client/login', { key, type: 3 }, 'eapi', null, signal)
+        if (!active()) return { code: 800 }
+        if (code === 801 || code === 802) return { code }
+        if (code === 800) {
+          attempt = undefined
+          return { code }
         }
+        if (!record) throw new NeteaseError(502, '未取得有效的登入資料，請重新掃碼。')
+        await schedule(signal)
+        if (!active()) return { code: 800 }
+        const data = await send('w/nuser/account/get', {}, 'eapi', record, signal)
+        if (!active()) return { code: 800 }
+        record.profile = publicProfile(data.profile)
+        if (!record.profile) throw new NeteaseError(502, '無法取得網易雲音樂帳號資料，請重新掃碼。')
+        if (!(await account.save(record, active)) || !active()) return { code: 800 }
+        attempt = undefined
+        return { code: 803 }
+      } catch (error) {
+        if (attempt === current) attempt = undefined
+        throw error
+      } finally {
+        current.checking = false
       }
-      return { code: data.code ?? 0, message: data.message || data.msg || '' }
     }),
 
     logout: route(async () => {
-      await account.clear()
+      attempt = undefined
+      try {
+        await account.clear()
+      } catch {
+        throw new NeteaseError(502, '無法清除儲存的網易雲音樂登入資料，請再次登出。')
+      }
       return { code: 200 }
     }),
 
-    library: route(async () => {
-      const session = await account.load()
-      const uid = session?.profile?.userId
+    library: endpoint(async (_, call, uid) => {
       if (!uid) throw new NeteaseError(301)
-      const data = await call('user/playlist', { uid, limit: 1000, offset: 0 })
-      return { playlists: data.playlist ?? [] }
+      const playlists = new Map()
+      let offset = 0
+      for (;;) {
+        const data = await call('user/playlist', { uid, limit: 1000, offset })
+        const before = playlists.size
+        for (const item of items(data.playlist, (raw) => {
+          const owner = positive(raw.userId ?? raw.creator?.userId)
+          return { ...playlist(raw), own: owner ? owner === uid : raw.subscribed === false }
+        }))
+          playlists.set(item.id, item)
+        if (!data.more) break
+        if (playlists.size === before) invalidResponse()
+        offset += data.playlist.length
+      }
+      return { playlists: [...playlists.values()] }
     }),
 
-    likes: route(async () => {
-      const session = await account.load()
-      const uid = session?.profile?.userId
+    likes: endpoint(async (_, call, uid) => {
       if (!uid) throw new NeteaseError(301)
       const data = await call('song/like/get', { uid })
-      const ids = (data.ids ?? []).filter((id) => Number.isSafeInteger(id) && id > 0)
-      return { tracks: ids.length ? await songs(ids) : [] }
+      const ids = list(data.ids).map(positive).filter(Boolean)
+      return { tracks: await songs(call, ids) }
     }),
 
-    like: route(async ({ body }) => {
-      const id = Number(body?.id)
-      const liked = !!body?.liked
-      if (!Number.isSafeInteger(id) || id <= 0) throw new NeteaseError(400, '缺少有效的網易雲音樂歌曲識別碼。')
+    like: endpoint(async ({ body }, call, uid) => {
+      const id = requiredId(body?.id)
+      const liked = body?.liked
+      if (typeof liked !== 'boolean') throw new NeteaseError(400, '請指定是否喜歡這首歌。')
+      if (!uid) throw new NeteaseError(301)
       const data = await call('radio/like', { alg: 'itembased', trackId: id, like: liked, time: 3 }, 'weapi')
-      return { liked: data.data === undefined ? liked : !!data.data }
+      return { liked: typeof data.data === 'boolean' ? data.data : liked }
     }),
 
-    playlistTracks: route(async ({ body }) => {
-      const id = Number(body?.id)
-      const playlistId = Number(body?.playlistId)
-      if (!Number.isSafeInteger(id) || id <= 0) throw new NeteaseError(400, '缺少有效的網易雲音樂歌曲識別碼。')
-      if (!Number.isSafeInteger(playlistId) || playlistId <= 0)
-        throw new NeteaseError(400, '缺少有效的網易雲音樂歌單識別碼。')
-      const track = String(id)
-      const add = (tracks) =>
-        call('playlist/manipulate/tracks', {
-          op: 'add',
-          pid: playlistId,
-          imme: 'true',
-          trackIds: JSON.stringify(tracks),
-        })
-      try {
-        await add([track])
-      } catch (error) {
-        if (!(error instanceof NeteaseError)) throw error
-        if (error.code === 401) throw new NeteaseError(301)
-        // 網易雲偶爾會回 512，官方 App 會把同一首歌重送一次。
-        if (error.code !== 512) throw error
-        await add([track, track])
-      }
+    playlistTracks: endpoint(async ({ body }, call, uid) => {
+      const id = requiredId(body?.id)
+      const playlistId = requiredId(body?.playlistId)
+      if (!uid) throw new NeteaseError(301)
+      await call('playlist/manipulate/tracks', {
+        op: 'add',
+        pid: playlistId,
+        imme: 'true',
+        trackIds: JSON.stringify([String(id)]),
+      })
       return { code: 200, added: true }
     }),
 
-    recommend: route(async ({ query }) => {
-      const page = Math.max(1, Number(query.page) || 1)
-      const limit = 30
-      const data = await call('personalized/playlist', { limit, offset: (page - 1) * limit })
-      const items = data.result ?? []
-      return { items, more: !!data.more, next: page + 1 }
+    recommend: endpoint(async ({ query }, call) => {
+      // Personalized playlists are a single batch, not an offset-based feed.
+      const { limit, offset } = pagination(query, 30)
+      if (offset) return { items: [], more: false }
+      const data = await call('personalized/playlist', { limit })
+      return { items: items(data.result, playlist), more: false }
     }),
 
-    station: route(async ({ query }) => {
-      const group = String(query.group || 'daily')
-      const page = Math.max(1, Number(query.page) || 1)
-      if (group === 'daily') {
-        if (page > 1) return { tracks: [], more: false }
-        const data = await call('v3/discovery/recommend/songs', {}, 'weapi')
-        return { tracks: data.data?.dailySongs ?? [], more: false }
-      }
-      if (group === 'guess') {
-        if (page > 1) return { tracks: [], more: false }
+    station: endpoint(async ({ query }, call, uid) => {
+      const group = query.group ?? 'daily'
+      const { offset } = pagination(query, 30)
+      if (group === 'daily' || group === 'guess') {
+        if (offset) return { tracks: [], more: false }
+        if (group === 'daily') {
+          if (!uid) throw new NeteaseError(301)
+          const data = await call('v3/discovery/recommend/songs', {}, 'weapi')
+          return { tracks: items(data.data?.dailySongs, song), more: false }
+        }
         const data = await call('personalized/newsong', { type: 'recommend', limit: 30, areaId: 0 }, 'weapi')
-        return { tracks: (data.result ?? []).map((item) => item.song ?? item).filter((track) => track?.id), more: false }
+        return {
+          tracks: items(
+            list(data.result).map((item) => item?.song ?? item),
+            song,
+          ),
+          more: false,
+        }
       }
       if (group === 'radar') {
-        const tracks = []
-        for (let i = 0; i < 3; i += 1) {
-          const data = await call('v1/radio/get', {}, 'weapi')
-          tracks.push(...(data.data ?? []))
-        }
+        if (!uid) throw new NeteaseError(301)
+        const data = await call('v1/radio/get', {}, 'weapi')
+        const tracks = items(data.data, song)
         return { tracks, more: tracks.length > 0 }
       }
       throw new NeteaseError(400, '未知的網易雲音樂推薦類型。')
     }),
   }
-
-  return handlers
 }

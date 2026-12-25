@@ -212,6 +212,20 @@ label.accent,
   padding: 50px 16px;
   color: var(--muted);
 }
+.feedback.partial {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.feedback.partial p {
+  margin: 0;
+}
 aside {
   display: flex;
   flex-direction: column;
@@ -273,7 +287,7 @@ aside nav .art {
   gap: 8px;
   min-width: 0;
 }
-.account button {
+.account-row > button {
   color: var(--berry);
   background: none;
   padding-inline: 3px;
@@ -326,8 +340,7 @@ aside nav .art {
   border-radius: 50%;
   object-fit: cover;
 }
-.account-avatar .platform-mark,
-.account-card-avatar .platform-mark {
+.account-avatar .platform-mark {
   position: absolute;
   right: -4px;
   bottom: -4px;
@@ -369,11 +382,6 @@ aside nav .art {
   width: 58px;
   height: 58px;
 }
-.account-card-avatar .platform-mark {
-  right: -3px;
-  bottom: -3px;
-  box-shadow: 0 0 0 3px var(--paper);
-}
 .account-card-title {
   display: flex;
   flex-direction: column;
@@ -393,9 +401,6 @@ aside nav .art {
   color: var(--muted);
   font-size: 12px;
 }
-.account-card-title .vip-tag {
-  margin-right: 0;
-}
 .account-card-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -403,6 +408,8 @@ aside nav .art {
   margin: 14px 0;
 }
 .account-card-facts > div {
+  display: block;
+  border: 0;
   min-width: 0;
 }
 .account-card-facts dt {
@@ -424,37 +431,6 @@ aside nav .art {
   font-size: 12px;
   margin: 8px 0;
 }
-.account-card-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 10px 0;
-}
-.account-card-tags span {
-  padding: 3px 8px;
-  border-radius: 8px;
-  background: var(--shelf);
-  color: var(--muted);
-  font-size: 11px;
-}
-.account-card-favorites {
-  margin: 12px 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--separator);
-}
-.account-card-favorites h3 {
-  margin: 0 0 8px;
-}
-.account-card-favorites > div {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 4px 0;
-}
-.account-card-favorites strong {
-  font-size: 13px;
-  font-weight: 600;
-}
 .account-card-actions {
   display: flex;
   justify-content: flex-end;
@@ -469,9 +445,8 @@ aside nav .art {
   color: var(--ink);
   background: var(--shelf);
 }
-.account-card .account-card-actions button.accent {
-  color: var(--paper);
-  background: var(--berry);
+.account-card .account-card-actions button:last-child {
+  color: var(--berry);
 }
 .login-options {
   display: flex;
@@ -608,12 +583,28 @@ main {
   background: var(--ink);
 }
 .filters.source-filters {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .filters.source-filters a {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+}
+.line h1 {
+  margin: 0 auto 0 0;
+}
+@container library (max-width: 475px) {
+  .filters.source-filters a {
+    padding-inline: 8px;
+    gap: 4px;
+    min-height: 40px;
+  }
+}
+@container library (max-width: 310px) {
+  .filters.source-filters img {
+    display: none;
+  }
 }
 .scroll-end {
   height: 1px;
@@ -806,10 +797,11 @@ dt {
 }
 .track-name > a,
 .track-name > span,
+.track-title > :last-child,
 .album,
 .tile small,
 aside nav span,
-.account span,
+.account-name,
 .metadata > div > *,
 .now-info,
 .now-title {
@@ -821,38 +813,24 @@ aside nav span,
   color: var(--muted);
   width: 25%;
 }
-.source-tag {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--shelf);
-  font-size: 10px;
-  font-weight: 600;
-  vertical-align: 1px;
+.track-title {
+  display: flex;
+  min-width: 0;
+  gap: 5px;
+  align-items: center;
+}
+.track-source,
+.vip-tag {
+  flex: none;
 }
 .vip-tag {
-  display: inline-block;
-  margin-right: 5px;
   padding: 0 4px;
   border-radius: 4px;
-  background: color-mix(in srgb, #e0a12a 20%, transparent);
-  color: #b97c0b;
+  background: light-dark(#fff1d7, #493819);
+  color: light-dark(#805209, #ffd077);
   font-size: 10px;
   font-weight: 700;
-  line-height: 15px;
-  letter-spacing: 0.2px;
-  vertical-align: 1px;
-}
-:root[data-theme='dark'] .vip-tag {
-  background: color-mix(in srgb, #f0b53f 24%, transparent);
-  color: #f0b53f;
-}
-@media (prefers-color-scheme: dark) {
-  :root[data-theme='system'] .vip-tag {
-    background: color-mix(in srgb, #f0b53f 24%, transparent);
-    color: #f0b53f;
-  }
+  line-height: 16px;
 }
 .track small {
   font-variant-numeric: tabular-nums;
@@ -871,7 +849,7 @@ aside nav span,
   color: white;
   filter: drop-shadow(0 1px 4px #000);
 }
-.current .track-name > a,
+.current .track-title > a,
 .liked {
   color: var(--berry);
 }
@@ -881,6 +859,10 @@ aside nav span,
 }
 .row-menu {
   color: var(--muted);
+}
+.song-actions:empty,
+.account-card:empty {
+  visibility: hidden;
 }
 .song-actions {
   position: fixed;
@@ -1084,6 +1066,7 @@ footer .progress input:not(:hover, :focus-visible)::-webkit-slider-thumb {
   opacity: 0;
 }
 .error {
+  overflow-wrap: anywhere;
   position: fixed;
   bottom: calc(var(--bottom) + 10px);
   left: 50%;
@@ -1138,6 +1121,7 @@ dialog::backdrop {
   max-width: 100%;
   background: white;
   padding: 8px;
+  image-rendering: pixelated;
 }
 .login > button:not(.close) {
   color: var(--berry);
@@ -1501,7 +1485,7 @@ dialog.queue .line {
   color: white;
 }
 @media (hover: hover) and (pointer: fine) {
-  button:not(:disabled, :has(.art), .accent):hover,
+  button:not(:disabled, :has(.art), .accent, .active, [aria-pressed='true']):hover,
   aside nav a:not(.selected):hover,
   .song-actions a:hover,
   .library-index a:hover {
@@ -2012,6 +1996,9 @@ html[data-motion='reduced'] *::after {
   box-shadow: 0 1px 4px var(--shadow);
   z-index: 1;
 }
+.round .art > .platform-mark {
+  inset: auto auto 6px calc(50% - 11px);
+}
 .heart-grid {
   margin-bottom: 26px;
 }
@@ -2029,17 +2016,29 @@ html[data-motion='reduced'] *::after {
 }
 .search-history-item {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   border: 1px solid var(--separator);
   border-radius: 20px;
   background: var(--shelf);
 }
 .search-history-item a {
+  min-width: 0;
   padding: 7px 4px 7px 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-history-item .platform-mark {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 6px;
 }
 .search-history-item button {
-  padding: 0 10px;
+  min-width: 36px;
+  min-height: 36px;
   color: var(--muted);
+  border-radius: 50%;
 }
 .search-history-clear {
   margin-top: 10px;
@@ -2047,77 +2046,68 @@ html[data-motion='reduced'] *::after {
   font-size: 13px;
 }
 .like-menu {
-  width: 260px;
-  overflow: visible;
+  width: min(314px, calc(100vw - 16px));
+  overscroll-behavior: contain;
+  font-size: 14px;
+  text-align: left;
 }
-.like-menu button[aria-checked='true'] {
+.like-menu .dest-list button:focus-visible {
+  outline-offset: -3px;
+}
+.like-menu button[aria-pressed='true'] {
   color: var(--berry);
 }
-.like-menu button:disabled {
-  opacity: 0.4;
-}
-.like-group {
-  position: relative;
-}
-.like-group > button span {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.like-group > button[aria-expanded='true'] {
-  background: var(--selection);
-}
-.like-group-arrow {
-  margin-left: auto;
-  flex-shrink: 0;
-  color: var(--muted);
-}
-.like-submenu {
-  position: absolute;
-  top: -6px;
-  right: calc(100% - 2px);
-  z-index: 1;
+.like-menu .destinations {
   display: flex;
-  flex-direction: column;
-  width: 236px;
-  max-height: min(320px, calc(100dvh - 32px));
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid var(--separator);
-  border-radius: 15px;
-  background: var(--glass);
-  backdrop-filter: blur(35px) saturate(160%);
-  box-shadow: 0 8px 35px #0002;
+  margin: 4px 0;
+  padding: 4px;
+  background: var(--selection);
+  border-radius: 12px;
 }
-.like-group:last-child .like-submenu {
-  top: auto;
-  bottom: -6px;
-}
-.like-submenu button {
-  padding: 9px 10px;
-  gap: 10px;
-  text-align: left;
-}
-.like-submenu button[aria-checked='true'] {
-  color: var(--berry);
-}
-.like-submenu button span {
+.like-menu .destinations button {
   flex: 1;
+  width: auto;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 5px;
+}
+.like-menu .destinations [aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 1px 4px var(--shadow);
+}
+.like-menu button span {
   min-width: 0;
+  flex: 1;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.like-submenu button small {
-  flex-shrink: 0;
-  color: var(--muted);
-  font-size: 11px;
+.like-menu .destination-login button {
+  justify-content: center;
+  color: var(--berry);
+  background: transparent;
 }
-.like-submenu-state {
+.like-menu p {
   margin: 6px 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
+}
+.dest-list {
+  max-height: min(290px, 45dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (pointer: coarse) {
+  .search input,
+  .filter input {
+    font-size: 16px;
+  }
+  .like-menu button,
+  .account-row > button {
+    min-height: 44px;
+  }
 }

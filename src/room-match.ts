@@ -1,105 +1,97 @@
-import { api, songs, type Song } from './catalog.ts'
+import type { Song, Source } from './catalog.ts'
+import { search } from './music.ts'
 
-// QQ 音樂的一起聽房間只認 QQ 音樂的 songID，網易雲歌曲必須先配對到 QQ 音樂的對應版本。
-const STORAGE_KEY = 'moff.room.match'
-const STORAGE_LIMIT = 400
-
-type Matches = Record<string, Song>
-let cached: Matches | undefined
-
-function storage(): Storage | undefined {
-  try {
-    return globalThis.localStorage
-  } catch {
-    return undefined
-  }
-}
-
-function matches(): Matches {
-  if (cached) return cached
-  cached = {}
-  try {
-    const value = JSON.parse(storage()?.getItem(STORAGE_KEY) ?? '{}')
-    if (value && typeof value === 'object' && !Array.isArray(value)) cached = value as Matches
-  } catch {
-    // 損壞的快取直接重建即可。
-  }
-  return cached
-}
-
-function remember(id: number, track: Song) {
-  const data = matches()
-  data[String(id)] = track
-  const keys = Object.keys(data)
-  for (const key of keys.slice(0, Math.max(0, keys.length - STORAGE_LIMIT))) delete data[key]
-  try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify(data))
-  } catch {
-    // 儲存空間不足或隱私模式只會失去快取。
-  }
-}
+// Keep only validated matches from this session. Old persisted guesses were keyed by ID alone.
+const matches = new Map<string, { input: Song; result: Song }>()
+const limit = 400
 
 function normalize(value: string) {
-  return value.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
+  return value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
 }
 
-function bare(value: string) {
-  return normalize(value.replace(/[（(【\[][^）)】\]]*[）)】\]]/g, ''))
+function credits(track: Song) {
+  const names = track.artists.map((artist) => normalize(artist.name))
+  return names.length && names.every(Boolean) ? JSON.stringify(names.sort()) : ''
 }
 
-function score(candidate: Song, target: Song): number {
-  const want = normalize(target.name)
-  const have = normalize(candidate.name)
-  if (!want || !have) return -Infinity
-  let points = 0
-  if (want === have) points = 70
-  else if (bare(target.name) && bare(target.name) === bare(candidate.name)) points = 50
-  else if (want.includes(have) || have.includes(want)) points = 25
-  else return -Infinity
-  const names = target.artists.map((artist) => bare(artist.name)).filter(Boolean)
-  if (names.length) {
-    const other = candidate.artists.map((artist) => bare(artist.name))
-    const shared = names.filter((name) =>
-      other.some((value) => value && (value === name || value.includes(name) || name.includes(value))),
-    ).length
-    if (!shared) return -Infinity
-    points += Math.min(shared, 3) * 12
-  }
-  if (target.duration > 0 && candidate.duration > 0) {
-    const diff = Math.abs(target.duration - candidate.duration)
-    if (diff > 8) return -Infinity
-    points += diff <= 1 ? 30 : diff <= 3 ? 20 : diff <= 6 ? 10 : 0
-  }
-  return points
+function cached(track: Song, target: Source) {
+  const entry = matches.get(`${target}:${track.id}`)
+  if (!entry) return undefined
+  const { input, result } = entry
+  if (
+    track === input ||
+    (track.mid === input.mid &&
+      track.name === input.name &&
+      track.subtitle === input.subtitle &&
+      track.duration === input.duration &&
+      track.album.name === input.album.name &&
+      track.isrc === input.isrc &&
+      credits(track) === credits(input))
+  )
+    return result
 }
 
-/** 已配對並快取的 QQ 音樂版本。 */
-export function cachedRoomTrack(track: Song | undefined): Song | undefined {
-  if (!track || track.local || track.source !== 'netease') return undefined
-  return matches()[String(track.id)]
+export function cachedRoomTrack(track: Song): Song | undefined {
+  if (track.local || track.source !== 'netease') return undefined
+  return cached(track, 'qq')
 }
 
-/** QQ 音樂歌曲原樣通過；網易雲歌曲依歌名、歌手與時長配對 QQ 音樂的對應版本。 */
-export async function resolveRoomTrack(track: Song | undefined, signal?: AbortSignal): Promise<Song | undefined> {
-  if (!track || track.local) return undefined
-  if (track.source !== 'netease') return track
-  const known = cachedRoomTrack(track)
+// Subtitles sometimes carry the edition instead of the title. Do not discard version tags.
+const edition =
+  /\b(live|remix|mix|instrumental|acoustic|cover|demo|remaster(?:ed)?|karaoke|edit|version)\b|伴奏|現場|现场|翻唱|純音樂|纯音乐|版/i
+
+/** A false positive here can write a different recording into a user's library. */
+export async function matchTrack(track: Song, target: Source, signal?: AbortSignal): Promise<Song | undefined> {
+  signal?.throwIfAborted()
+  if (track.local || !Number.isSafeInteger(track.id) || track.id <= 0) return undefined
+  if (track.source === 'netease' && track.mid !== String(track.id)) return undefined
+  if ((track.source ?? 'qq') === target) return track
+  const known = cached(track, target)
   if (known) return known
-  const keyword = [track.name, track.artists[0]?.name].filter(Boolean).join(' ').trim()
-  if (!keyword) return undefined
-  const data = await api('/search', { keyword, type: 'song', page: 1, limit: 20 }, undefined, signal)
+  const title = normalize(track.name)
+  const artists = credits(track)
+  if (!title || !artists || !Number.isFinite(track.duration) || track.duration <= 0) return undefined
+
+  const keyword = `${track.name} ${track.artists[0].name}`
+  const { items } = await search(keyword, 'song', { [target]: 1 }, 20, signal ?? new AbortController().signal, target)
+  signal?.throwIfAborted()
+  const album = normalize(track.album.name)
+  const subtitle = normalize(track.subtitle)
   let best: Song | undefined
-  let bestScore = -Infinity
-  for (const candidate of songs((data.items ?? []) as Record<string, unknown>[])) {
-    if (!Number.isSafeInteger(candidate.id) || candidate.id <= 0 || !candidate.mid) continue
-    const value = score(candidate, track)
-    if (value > bestScore) {
+  let bestRank = -1
+  let ambiguous = false
+  for (const candidate of items as Song[]) {
+    if (
+      (candidate.source ?? 'qq') !== target ||
+      !Number.isSafeInteger(candidate.id) ||
+      candidate.id <= 0 ||
+      typeof candidate.mid !== 'string' ||
+      !/^[A-Za-z0-9]{1,64}$/.test(candidate.mid) ||
+      (target === 'netease' && candidate.mid !== String(candidate.id))
+    )
+      continue
+    if (
+      normalize(candidate.name) !== title ||
+      credits(candidate) !== artists ||
+      !Number.isFinite(candidate.duration) ||
+      candidate.duration <= 0 ||
+      Math.abs(candidate.duration - track.duration) > 3
+    )
+      continue
+    const other = normalize(candidate.subtitle)
+    if (other !== subtitle && (edition.test(other) || edition.test(subtitle))) continue
+    if (track.isrc && candidate.isrc && candidate.isrc !== track.isrc) continue
+    const otherAlbum = normalize(candidate.album.name)
+    if (album !== otherAlbum && (edition.test(album) || edition.test(otherAlbum))) continue
+    const rank = track.isrc && candidate.isrc === track.isrc ? 2 : album && otherAlbum === album ? 1 : 0
+    if (rank > bestRank) {
       best = candidate
-      bestScore = value
-    }
+      bestRank = rank
+      ambiguous = false
+    } else if (rank === bestRank && candidate.id !== best?.id) ambiguous = true
   }
-  if (!best) return undefined
-  const matched: Song = { ...best, source: 'qq' }
-  remember(track.id, matched)
-  return matched
+  if (!best || ambiguous) return undefined
+  if (matches.size >= limit) matches.delete(matches.keys().next().value!)
+  matches.set(`${target}:${track.id}`, { input: track, result: best })
+  return best
 }

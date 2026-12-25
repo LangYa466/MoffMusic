@@ -31,11 +31,12 @@ export function neteaseSong(raw: Raw): Song {
     name: text(raw.name),
     artists,
     album: neteaseAlbum(raw.al ?? raw.album ?? {}, artists.map((a) => a.name).join('、')),
+    isrc: typeof raw.isrc === 'string' ? raw.isrc.replaceAll('-', '').toUpperCase() : undefined,
     duration: Math.round(Number(raw.dt ?? raw.duration ?? 0) / 1000),
     subtitle: text(raw.alia?.[0] ?? raw.alias?.[0] ?? ''),
     published: '',
     source: 'netease',
-    ...(fee === 1 || fee === 4 ? { vip: true } : {}),
+    ...(fee === 1 && { vip: true }),
   }
 }
 
@@ -48,7 +49,7 @@ export function neteasePlaylist(raw: Raw, own = false): Playlist {
     id: String(raw.id ?? ''),
     name: text(raw.name),
     cover: image(raw.coverImgUrl || raw.picUrl),
-    count: raw.trackCount ?? raw.playCount,
+    count: raw.trackCount,
     owner: text(raw.creator?.nickname || raw.creator?.name),
     own,
     source: 'netease',
@@ -89,7 +90,7 @@ export async function library(signal: AbortSignal) {
   const data = await api('/netease/library', {}, undefined, signal)
   return ((data.playlists ?? []) as Raw[])
     .filter((p) => p.specialType !== 5)
-    .map((p) => neteasePlaylist(p, p.subscribed !== true))
+    .map((p) => neteasePlaylist(p, p.own === true))
     .filter((p) => p.id)
 }
 
@@ -102,13 +103,14 @@ export async function recommend({ pageParam, signal }: { pageParam: number; sign
   const data = await api('/netease/recommend', { page: pageParam }, undefined, signal)
   return {
     items: ((data.items ?? []) as Raw[]).map((p) => neteasePlaylist(p)),
-    next: data.more ? Number(data.next) : undefined,
+    next: data.more ? Number(data.next ?? pageParam + 1) : undefined,
   }
 }
 
 export async function station(group: Group, page: number, signal: AbortSignal) {
   const data = await api('/netease/station', { group, page }, undefined, signal)
-  return { tracks: neteaseSongs(data.tracks ?? []), more: !!data.more }
+  const tracks = neteaseSongs(data.tracks ?? [])
+  return { tracks, more: tracks.length > 0 && !!data.more }
 }
 
 export async function trackInfo(id: string, signal: AbortSignal) {
@@ -117,8 +119,8 @@ export async function trackInfo(id: string, signal: AbortSignal) {
   const fields: Record<string, string> = {}
   const alias = (data.track.alia ?? data.track.alias ?? []).map(text).filter(Boolean).join('、')
   if (alias) fields['別名'] = alias
-  const published = data.track.al?.publishTime ? new Date(data.track.al.publishTime).toISOString().slice(0, 10) : ''
-  if (published) fields['發行日期'] = published
+  const published = new Date(data.track.publishTime || data.track.al?.publishTime || NaN)
+  if (Number.isFinite(published.getTime())) fields['發行日期'] = published.toISOString().slice(0, 10)
   return { track: neteaseSong(data.track), fields }
 }
 
@@ -130,9 +132,4 @@ export async function lyric(id: string, signal: AbortSignal) {
     tlyric: String(data.tlyric || ''),
     romalrc: String(data.romalrc || ''),
   }
-}
-
-export async function account(signal: AbortSignal) {
-  const data = await api('/netease/status', {}, undefined, signal)
-  return data.profile ?? null
 }

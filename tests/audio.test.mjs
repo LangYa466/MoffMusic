@@ -63,6 +63,8 @@ test('relay keeps the selected QQ file and byte range across a CDN failure', asy
   entry.source.kind = 'unknown'
   assert.equal((await play('320')).status, 502)
   entry.source.kind = 'full'
+  entry.url = 'https://cdn.music.126.net/audio'
+  assert.equal((await play('320')).status, 502)
   entry.url = 'https://first.stream.qqmusic.qq.com.invalid/audio'
   assert.equal((await play('320')).status, 502)
 })

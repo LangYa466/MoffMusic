@@ -119,6 +119,64 @@ test('local lyrics stay offline even when the first sidecar is unusable', async 
   assert.equal(network.mock.callCount(), 0)
 })
 
+test('NetEase keeps LRC when YRC and AMLL fail and skips third parties in original-only mode', async (t) => {
+  globalThis.location = { origin: 'http://localhost:5173' }
+  t.after(() => {
+    delete globalThis.location
+  })
+  const track = { source: 'netease', id: 42, mid: '42', duration: 5 }
+  const signal = new AbortController().signal
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requests.push(url.pathname + url.search)
+    if (url.pathname === '/api/lyrics/amll') return new Response(null, { status: 404 })
+    return Response.json({
+      yrc: 'invalid',
+      lrc: '[00:01]original',
+      tlyric: '[00:01]translated',
+      romalrc: '[00:01]roman',
+    })
+  })
+  for (const choice of ['auto', 'original']) {
+    const sheet = await lyrics(track, signal, choice)
+    assert.equal(sheet.source, '網易雲音樂')
+    const [line] = sheet.lines
+    assert.equal(line.words[0].word, 'original')
+    assert.equal(line.translatedLyric, 'translated')
+    assert.equal(line.romanLyric, 'roman')
+  }
+  await assert.rejects(lyrics(track, signal, 11), /已下架/)
+  assert.deepEqual(requests, [
+    '/api/netease/lyric?id=42',
+    '/api/lyrics/amll?mid=42&source=netease',
+    '/api/netease/lyric?id=42',
+    '/api/lyrics/amll?id=11&source=netease',
+  ])
+})
+
+test('a slow AMLL lookup does not block NetEase YRC, translation or romanization', async (t) => {
+  globalThis.location = { origin: 'http://localhost:5173' }
+  t.after(() => {
+    delete globalThis.location
+  })
+  const pending = Promise.withResolvers()
+  const preview = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.pathname === '/api/lyrics/amll') return pending.promise
+    return Response.json({ yrc: '[1000,1500](1000,300,0)甲(1600,900,0)乙', tlyric: '[00:01]AB', romalrc: '[00:01]abc' })
+  })
+  const lookup = lyrics({ source: 'netease', mid: '9', id: 9, duration: 3 }, t.signal, 'auto', preview.resolve)
+  const first = await preview.promise
+  pending.resolve(Response.json({ ttml: null }))
+  assert.equal(await lookup, first)
+  assert.deepEqual(
+    first.lines[0].words.map((w) => w.startTime),
+    [1000, 1600],
+  )
+  assert.equal(first.lines[0].translatedLyric, 'AB')
+  assert.equal(first.lines[0].romanLyric, 'abc')
+})
+
 test('missing or malformed AMLL data reuses the original and a track change suppresses late previews', async (t) => {
   globalThis.location = { origin: 'http://localhost:5173' }
   t.after(() => {

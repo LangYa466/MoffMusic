@@ -1,8 +1,6 @@
 import { canShare, expectedPosition, refreshRoom, reportAction, useRoom, type RoomState } from './listen.ts'
-import type { Song } from './catalog.ts'
 import { followRoomTrack, hasSongMid, releaseRoomPlayback, usePlayer, watchRoom } from './player.ts'
 import type { Mode } from './queue.ts'
-import { resolveRoomTrack } from './room-match.ts'
 
 declare global {
   interface Window {
@@ -75,44 +73,11 @@ function skipRoom(direction: 1 | -1, ended: boolean) {
   return true
 }
 
-async function shareNetease(track: Song, index?: number) {
-  const session = useRoom.getState().session
-  usePlayer.setState({ notice: `正在配對《${track.name}》的 QQ 音樂版本…` })
-  const matched = await resolveRoomTrack(track).catch(() => undefined)
-  const room = useRoom.getState()
-  if (room.session !== session || !following(room)) return
-  if (!matched) {
-    usePlayer.setState({ notice: `《${track.name}》在 QQ 音樂找不到對應版本，無法一起聽。` })
-    return
-  }
-  reportAction({ type: 'song', song: matched, index })
-}
-
-async function shareQueue(tracks: Song[], index: number) {
-  const session = useRoom.getState().session
-  usePlayer.setState({ notice: '正在配對網易雲歌曲的 QQ 音樂版本…' })
-  const resolved = await Promise.all(tracks.map((track) => resolveRoomTrack(track).catch(() => undefined)))
-  const room = useRoom.getState()
-  if (room.session !== session || !following(room)) return
-  if (resolved.some((track) => !track)) {
-    usePlayer.setState({ notice: '有網易雲歌曲在 QQ 音樂找不到對應版本，房間歌單未更新。' })
-    return
-  }
-  reportAction({ type: 'queue', tracks: resolved as Song[], index })
-}
-
 watchRoom((action, position) => {
   const room = useRoom.getState()
   if (!following(room)) return false
   cancelAdvance()
-  if (action.type === 'song' && !canShare(action.song)) {
-    if (action.song.source === 'netease' && !action.song.local) void shareNetease(action.song, action.index)
-    else usePlayer.setState({ notice: '一起聽只能播放 QQ 音樂的歌曲。請先離開房間再播放本機音樂。' })
-  } else if (action.type === 'queue' && !action.tracks.every(canShare)) {
-    void shareQueue(action.tracks, action.index)
-  } else {
-    reportAction(action, position)
-  }
+  reportAction(action, position)
   return true
 }, skipRoom)
 
@@ -121,7 +86,14 @@ usePlayer.subscribe((player, previous) => {
   if (player.tracks === previous.tracks) return
   const track = player.tracks[player.index]
   const unresolved = previous.tracks[previous.index]
-  if (!track || track.local || unresolved?.id !== track.id || hasSongMid(unresolved) || !hasSongMid(track)) return
+  if (
+    !canShare(track) ||
+    !canShare(unresolved) ||
+    unresolved.id !== track.id ||
+    hasSongMid(unresolved) ||
+    !hasSongMid(track)
+  )
+    return
   const room = useRoom.getState()
   const { playing, queue, queueIndex } = room
   if (!following(room) || !playing || hasSongMid(playing) || playing.id !== track.id) return
@@ -139,6 +111,14 @@ usePlayer.subscribe((player, previous) => {
 
 useRoom.subscribe((room, previous) => {
   if (room.joined !== previous.joined) window.roomActive?.(room.joined)
+  if (room.error && room.error !== previous.error && previous.joined && usePlayer.getState().panel !== 'room') {
+    usePlayer.setState({ notice: room.error })
+  } else if (
+    room.matching !== previous.matching &&
+    (room.matching || usePlayer.getState().notice === previous.matching)
+  ) {
+    usePlayer.setState({ notice: room.matching })
+  }
   const active = following(room)
   const newSession = room.session !== previous.session
   if (!active || newSession) {

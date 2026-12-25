@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { changeLanguage, useLanguage, useText, type Language } from './language'
 import { Glyph, PlatformMark } from './icons'
-import { openLogin, useAccount } from './shared'
+import { openLogin, useAccount } from './accounts'
 
 export const useGuide = create(() => ({ open: !location.hash && localStorage.getItem('moff.welcome') !== 'done' }))
 export function showGuide() {
