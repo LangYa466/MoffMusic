@@ -7,6 +7,7 @@ const { createSealedSessionResolver, toSealedCredential } = require(join(sdk, 's
 const { deriveAndroidDevice } = require(join(sdk, 'derivedDevice.js'))
 const { createFetchAuthHttpClient } = require(join(sdk, '../transport/fetchAuthHttpClient.js'))
 const { credentialMusicId } = require(join(sdk, '../services/auth/androidDevice.js'))
+const { createSessionMusicuClient } = require(join(sdk, '../services/recommend/sessionMusicu.js'))
 const { credentialFrom, exchangeMusicIdOf } = require(join(sdk, '../services/auth/credentialWire.js'))
 const { credentialExpiryAt, authSessionExpiryAt } = require(join(sdk, '../services/auth/credentialExpiry.js'))
 const { callMusicu, QqProtocolError } = require(join(sdk, '../services/auth/musicuProtocol.js'))
@@ -22,6 +23,84 @@ const retry = 60_000
 const renewalFields = ['refresh_key', 'refresh_token', 'openid', 'unionid', 'access_token']
 const notSaved = '無法安全儲存登入資料。請解鎖系統金鑰圈再試一次，否則重開後可能需要重新登入。'
 const unavailable = '暫時無法向 QQ 音樂確認授權，已保留登入資料。'
+
+function firstText(...values) {
+  return values.find((value) => typeof value === 'string' && value.trim())?.trim()
+}
+
+function avatar(...values) {
+  for (const value of values) {
+    if (typeof value !== 'string' || !value.trim()) continue
+    const url = URL.parse(value.trim().replace(/^\/\//, 'https://'))
+    if (url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+      url.protocol = 'https:'
+      return url.href
+    }
+  }
+}
+
+// Keep the authenticated ID; GetLoginUserInfo returns the display fields inside info.
+export function qqProfile(data, saved = data) {
+  const id = credentialMusicId(saved)
+  const info = data.info ?? {}
+  const nickname = firstText(info.nick, info.nickname, info.name, data.nick, data.nickname, saved.nickname)
+  const avatarUrl = avatar(info.logo, info.avatarUrl, info.headUrl, info.headpic, data.avatarUrl, saved.avatarUrl)
+  return {
+    musicid: id,
+    str_musicid: id,
+    ...(nickname && { nick: nickname, nickname }),
+    ...(avatarUrl && { avatarUrl }),
+  }
+}
+
+function count(value) {
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+export async function qqAccountDetails(auth, signal) {
+  const { encryptUin } = auth.credential
+  const requests = [{ module: 'VipLogin.VipLoginInter', method: 'vip_login_base', param: {}, readOnly: true }]
+  if (encryptUin) {
+    requests.push({
+      module: 'music.UnifiedHomepage.UnifiedHomepageSrv',
+      method: 'GetHomepageHeader',
+      param: { uin: encryptUin, IsQueryTabDetail: 1 },
+      readOnly: true,
+    })
+  }
+  const [membership, homepage] = await createSessionMusicuClient(auth).executeBatch(requests, { signal })
+  const info = homepage?.data?.Info
+  const base = info?.BaseInfo
+  const own =
+    base &&
+    (base.IsHost === true || Number(base.IsHost) === 1) &&
+    (!base.EncryptedUin || base.EncryptedUin === encryptUin)
+  const vip = membership.data
+  const hasMembershipInfo = !!(vip?.userinfo || vip?.identity)
+  if (!own && !hasMembershipInfo) throw new Error('無法取得 QQ 音樂帳號資料。')
+  const profile = { str_musicid: credentialMusicId(auth.credential), vipLevel: count(vip?.identity?.level) }
+  if (own) {
+    profile.avatarUrl = avatar(base.BigAvatar, base.Avatar)
+    profile.nickname = firstText(base.Name)
+    profile.publicId = firstText(info.ID)
+    profile.follows = count(info.FollowNum?.Num)
+    profile.followeds = count(info.FansNum?.Num)
+    // The listening badge can differ from both the legacy music level and VIP tier.
+    const badges = info.NewIconInfo?.iconlist
+    if (Array.isArray(badges)) {
+      for (const badge of badges) {
+        const match = firstText(badge?.Helptxt)?.match(/[听聽]歌等[级級]\s*[:：]?\s*(\d+)\s*[级級]/)
+        if (match) {
+          profile.listeningLevel = count(match[1])
+          break
+        }
+      }
+    }
+  }
+  if (profile.listeningLevel == null) profile.level = count(vip?.userinfo?.music_level)
+  return { profile, partial: !hasMembershipInfo || !!(homepage && !own) }
+}
 
 function rejected(error) {
   return (
@@ -228,7 +307,7 @@ export function createDesktopAccount({ store, secrets, changed, now = Date.now }
   async function verify(session) {
     try {
       const profile = await getLoginProfile(createFetchAuthHttpClient({ budgetMs: 8000 }), session.access)
-      session.profile = publicProfileFromCredential({ ...session.record.credential, ...profile })
+      session.profile = qqProfile(profile, session.profile)
       session.offline = false
     } catch (error) {
       if (session !== current || closed) return

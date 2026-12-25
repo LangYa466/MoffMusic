@@ -155,6 +155,59 @@ test('web login cookie matches the grant instead of expiring after one day', asy
   assert.deepEqual(await result.json(), { code: 803 })
 })
 
+test('desktop and web login expose the current nickname and avatar without unrelated personal information', async (t) => {
+  const record = account(Date.now() + day, '1234567890123456789')
+  const data = { info: { nick: 'Current', logo: '//example.org/logo.jpg', email: 'omit', phone: 'omit' } }
+  t.mock.method(globalThis, 'fetch', async () => reply(data))
+  for (const store of [memory(record), undefined]) {
+    const { call, resolver } = await server(t, store)
+    const cookie = store ? undefined : `qqmusic_session=${await issue(resolver, record)}`
+    const response = await (await call('login/status', { cookie })).json()
+    assert.deepEqual(response.data.profile, {
+      musicid: record.credential.musicid,
+      str_musicid: record.credential.musicid,
+      nickname: 'Current',
+      nick: 'Current',
+      avatarUrl: 'https://example.org/logo.jpg',
+    })
+  }
+})
+
+test('QQ shows the listening badge, membership level and public ID independently of legacy flags', async (t) => {
+  const { call } = await server(t, memory(account(Date.now() + day)))
+  const info = {
+    BaseInfo: { IsHost: 1, EncryptedUin: 'public-id', Name: 'Summer', Avatar: 'http://example.org/avatar' },
+    ID: 'sunrise',
+    FollowNum: { Num: 0 },
+    FansNum: { Num: '7' },
+    NewIconInfo: { iconlist: [{ Helptxt: '会员等级7级' }, { Helptxt: '听歌等级4级' }] },
+  }
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      code: 0,
+      req_0: { code: 0, data: { userinfo: { music_level: 5 }, identity: { level: 7 } } },
+      req_1: { code: 0, data: { Info: info } },
+    }),
+  )
+  const result = await (await call('user/profile')).json()
+  assert.deepEqual(result.profile, {
+    str_musicid: '12345',
+    publicId: 'sunrise',
+    nickname: 'Summer',
+    avatarUrl: 'https://example.org/avatar',
+    listeningLevel: 4,
+    vipLevel: 7,
+    follows: 0,
+    followeds: 7,
+  })
+  info.BaseInfo.EncryptedUin = 'not-this-user'
+  const partial = await (await call('user/profile')).json()
+  assert.equal(partial.partial, true)
+  assert.deepEqual(partial.profile, { str_musicid: '12345', level: 5, vipLevel: 7 })
+  await call('logout')
+  assert.equal((await call('user/profile')).status, 401)
+})
+
 test('migrates a valid desktop login once and uses it without a cookie after a day', async (t) => {
   const store = memory()
   const { call, resolver } = await server(t, store)

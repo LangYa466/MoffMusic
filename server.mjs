@@ -7,7 +7,7 @@ import { once } from 'node:events'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import express from 'express'
-import { createDesktopAccount } from './desktop-account.mjs'
+import { createDesktopAccount, qqAccountDetails, qqProfile } from './desktop-account.mjs'
 import { catalogPage, catalogSearch } from './catalog-requests.mjs'
 import { albumArtwork, amllLyrics, amllSearch } from './lyric-requests.mjs'
 import { createNetease } from './netease-requests.mjs'
@@ -102,7 +102,6 @@ const reads = new Set([
   '/getAlbumInfo',
   '/getLyric',
   '/login/status',
-  '/user/vip',
   '/login/qr/key',
   '/login/qr/create',
   '/login/qr/check',
@@ -472,6 +471,7 @@ app.get('/api/netease/track', neteaseRoute('track'))
 app.get('/api/netease/url', neteaseRoute('url'))
 app.get('/api/netease/lyric', neteaseRoute('lyric'))
 app.get('/api/netease/status', neteaseRoute('status'))
+app.get('/api/netease/profile', neteaseRoute('profile'))
 app.get('/api/netease/library', neteaseRoute('library'))
 app.get('/api/netease/likes', neteaseRoute('likes'))
 app.get('/api/netease/recommend', neteaseRoute('recommend'))
@@ -512,6 +512,16 @@ app.use('/api', async (req, res, next) => {
   }
   req.accountAccess = access
   next()
+})
+app.get('/api/user/profile', async (req, res) => {
+  const generation = accountGeneration
+  const auth = await credentialOf(req)
+  if (!auth.credential) return unauthorized(res, auth)
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const details = await qqAccountDetails(auth, controller.signal)
+  if (desktopAccount && generation !== accountGeneration) return res.status(409).json({ code: 409 })
+  if (!res.destroyed) res.json(details)
 })
 app.get('/api/search', async (req, res) => {
   const controller = new AbortController()
@@ -557,6 +567,7 @@ app.use('/api', async (req, res) => {
   )
   const cookie = response.headers.get('set-cookie')
   const result = await response.json()
+  if (req.path === '/login/status' && result.data?.profile) result.data.profile = qqProfile(result.data.profile)
   if (desktopAccount && req.path === '/login/qr/key' && attempt === qrAttempt) attempt.key = result.data?.unikey
   if (checking) {
     if (result.code !== 803) return res.status(response.status).json({ code: result.code })

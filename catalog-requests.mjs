@@ -75,7 +75,7 @@ async function searchPage({ type, keyword, page, limit }, auth, signal) {
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new QqApiError('invalid-response')
     // QQ reports ordinary recordings as type 1 on mobile, but playback expects 0.
-    if (mobile && item.type === 1) item.type = 0
+    if (mobile && (item.type === 1 || item.type === '1')) item.type = 0
   }
   // Mobile can return a false empty first page even with estimate_sum = 0.
   if (mobile && page === 1 && !items.length) return null
@@ -149,6 +149,27 @@ function request(kind, id, offset) {
   }
 }
 
+// MusicU can wrap the list and its metadata in a result object.
+function findPage(data, key) {
+  // A list nested inside a recommendation or a track is not the requested page.
+  for (const page of [data, data.result, data.data, data.data?.result, data.result?.data]) {
+    if (!page || typeof page !== 'object' || Array.isArray(page)) continue
+    for (const name in page) {
+      if (key.test(name) && Array.isArray(page[name])) return { items: page[name], page }
+    }
+  }
+}
+
+function hasMore(page, data, next) {
+  const flag = page.hasmore ?? page.has_more ?? page.hasMore ?? data.hasmore ?? data.has_more ?? data.hasMore
+  if (typeof flag === 'boolean') return flag
+  if (typeof flag === 'number') return flag > 0
+  if (flag === '1' || flag === 'true' || flag === 'TRUE') return true
+  if (flag === '0' || flag === 'false' || flag === 'FALSE') return false
+  const total = page.total_song_num ?? page.totalNum ?? page.total_num ?? page.total
+  return next < Number(total ?? data.total_song_num ?? data.totalNum ?? data.total_num ?? data.total)
+}
+
 export async function catalogPage(req, res) {
   const { kind, id } = req.params
   const offset = Number(req.query.offset ?? 0)
@@ -179,21 +200,20 @@ export async function catalogPage(req, res) {
       return res.json({ track })
     }
     const albums = kind === 'artist-albums'
-    let items = albums ? (data.albumList ?? data.album_list) : (data.songlist ?? data.songList ?? data.song_list)
-    if (!Array.isArray(items)) throw new QqApiError('invalid-response')
-    if (albums && items.length > albumPageSize) items = items.slice(0, albumPageSize)
-    const next = offset + items.length
-    const total = Number(data.total_song_num ?? data.totalNum ?? data.total_num ?? data.total)
-    const flag = data.hasmore ?? data.has_more ?? data.hasMore
-    const more = items.length > 0 && (flag == null ? next < total : Number(flag) === 1)
-    const info = data.dirinfo
+    const found = findPage(data, albums ? /^album_?list$/i : /^song_?list$/i)
+    if (!found) throw new QqApiError('invalid-response')
+    const { page } = found
+    const rows = albums && found.items.length > albumPageSize ? found.items.slice(0, albumPageSize) : found.items
+    const next = offset + rows.length
+    const more = rows.length > 0 && hasMore(page, data, next)
+    const info = page.dirinfo ?? data.dirinfo ?? page.info ?? data.info
     return res.json({
-      items,
+      items: albums ? rows.filter(Boolean) : rows,
       next,
       more,
-      title: info?.title || info?.dirname,
-      cover: info?.picurl || info?.picUrl,
-      desc: info?.desc,
+      title: info?.title || info?.dirname || info?.dirName || info?.dissname || info?.name,
+      cover: info?.bigpicUrl || info?.picurl || info?.picUrl || info?.coverUrl || info?.logo,
+      desc: info?.desc || info?.description,
     })
   } catch (error) {
     const result = failureResult(`catalog.${kind}`, error)

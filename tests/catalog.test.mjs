@@ -35,6 +35,15 @@ test('QQ library folders can be readable without accepting playlist writes', () 
   assert.equal(playlist(list).writable, false)
 })
 
+test('QQ names and links survive sparse artist credits and alternate playlist owner fields', () => {
+  const track = song({ mid: 'song', title: 'Track', singer: [null, { singerMid: 'artist', singerName: 'Artist' }] })
+  assert.deepEqual(track.artists, [{ mid: 'artist', name: 'Artist' }])
+  assert.deepEqual(song({ mid: 'song', title: 'Track', singerName: 'Artist' }).artists, [{ mid: '', name: 'Artist' }])
+  const list = playlist({ creator_info: { nickname: '<em>Owner</em>' }, song_count: '22' })
+  assert.deepEqual([list.owner, list.count], ['Owner', 22])
+  assert.equal(playlist({ host_nick: 'Host' }).owner, 'Host')
+})
+
 async function catalogServer(t) {
   const directory = mkdtempSync(join(tmpdir(), 'moff-catalog-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -247,7 +256,7 @@ test('signed-in search handles mobile song highlights and desktop category links
     file: { media_mid: 'file' },
   }
   const categories = [
-    { item_song: [track, { ...track, mid: 'special', type: 13 }] },
+    { item_song: [track, { ...track, mid: 'ordinary', type: '1' }, { ...track, mid: 'special', type: 13 }] },
     { singer: { list: [{ singerMID: 'artist', singerName: '<em>樂團</em>' }] } },
     { album: { list: [{ albumMID: 'record', albumName: '星空', singerName: '樂團' }] } },
     { songlist: { list: [{ dissid: '321', dissname: '星空', creator: { name: '歌迷' } }] } },
@@ -283,7 +292,7 @@ test('signed-in search handles mobile song highlights and desktop category links
   assert.deepEqual([hit.name, hit.mid, hit.mediaMid, hit.artists[0].mid], ['星空', 'track', 'file', 'artist'])
   assert.deepEqual(
     first.items.map((item) => item.type),
-    [0, 13],
+    [0, 0, 13],
   )
   assert.equal(first.next, 3)
   const last = await search('song', first.next)
@@ -364,6 +373,8 @@ test('catalog pages follow upstream cursors even when entries are skipped', asyn
       if (url.pathname === '/api/user/playlist')
         return Response.json({
           playlist: [
+            null,
+            { tid: 5, dirid: 3, dirname: ' ' },
             { tid: 4, dirid: 201, dirname: 'Likes' },
             { tid: 5, dirid: 3, dirname: 'Private' },
             { tid: 5, name: 'Public' },
@@ -404,4 +415,42 @@ test('catalog pages follow upstream cursors even when entries are skipped', asyn
     (await library({ signal })).map((p) => [p.name, p.own]),
     [['Private', true]],
   )
+})
+
+test('QQ collection cursors count unavailable rows and preserve wrapped playlist details', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const { method, param } = JSON.parse(init.body).req_0
+    const data =
+      method === 'GetAlbumList'
+        ? { result: { AlbumList: [null, { albumMid: 'album' }] }, total: 3 }
+        : param.song_begin === 0
+          ? {
+              result: {
+                info: { dirName: 'List', bigpicUrl: '//example.test/list', description: 'About' },
+                SongList: [null, { songInfo: { mid: 'first', title: 'First' } }, {}],
+              },
+              has_more: 'true',
+            }
+          : { songlist: [{ mid: String(param.song_begin), title: 'Last' }], hasmore: 'false', total: 9 }
+    return Response.json({ code: 0, req_0: { code: 0, data } })
+  })
+  const result = await collection('playlist', '42', AbortSignal.timeout(5000))
+  assert.deepEqual(
+    result.tracks.map((track) => track.mid),
+    ['first', '3'],
+  )
+  assert.deepEqual([result.name, result.cover, result.desc], ['List', 'https://example.test/list', 'About'])
+  const albums = await api('/catalog/artist-albums/artist')
+  assert.deepEqual([albums.items[0].albumMid, albums.next, albums.more], ['album', 2, true])
+})
+
+test('only a later empty QQ recommendation page ends pagination silently', async (t) => {
+  await catalogServer(t)
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 422 }))
+  const signal = AbortSignal.timeout(5000)
+  await assert.rejects(recommended({ pageParam: 0, signal }), /目前沒有提供/)
+  assert.deepEqual(await recommended({ pageParam: 30, signal }), { items: [], next: undefined })
 })

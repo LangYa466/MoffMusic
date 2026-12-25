@@ -6,7 +6,7 @@ export function neteaseArtist(raw: Raw): Artist & { cover: string; artist: strin
   return {
     mid: String(raw.id ?? ''),
     name: text(raw.name),
-    cover: image(raw.picUrl || raw.img1v1Url),
+    cover: image(raw.img1v1Url || raw.picUrl),
     artist: '',
     source: 'netease',
   }
@@ -17,7 +17,7 @@ export function neteaseAlbum(raw: Raw, artist = ''): Album {
     mid: String(raw.id ?? ''),
     name: text(raw.name),
     cover: image(raw.picUrl || raw.blurPicUrl),
-    artist: artist || text(raw.artist?.name || (raw.artists ?? []).map((a: Raw) => a.name).join('、')),
+    artist: text(raw.artists?.map((a: Raw) => a?.name).join('、')) || text(raw.artist?.name) || artist,
     source: 'netease',
   }
 }
@@ -34,7 +34,7 @@ export function neteaseSong(raw: Raw): Song {
     isrc: typeof raw.isrc === 'string' ? raw.isrc.replaceAll('-', '').toUpperCase() : undefined,
     duration: Math.round(Number(raw.dt ?? raw.duration ?? 0) / 1000),
     subtitle: text(raw.alia?.[0] ?? raw.alias?.[0] ?? ''),
-    published: '',
+    published: text(raw.published),
     source: 'netease',
     ...(fee === 1 && { vip: true }),
   }
@@ -110,7 +110,8 @@ export async function recommend({ pageParam, signal }: { pageParam: number; sign
 export async function station(group: Group, page: number, signal: AbortSignal) {
   const data = await api('/netease/station', { group, page }, undefined, signal)
   const tracks = neteaseSongs(data.tracks ?? [])
-  return { tracks, more: tracks.length > 0 && !!data.more }
+  const alternative = data.alternative && tracks.length ? neteasePlaylist(data.alternative) : undefined
+  return { tracks, more: tracks.length > 0 && !!data.more, alternative }
 }
 
 export async function trackInfo(id: string, signal: AbortSignal) {
@@ -119,8 +120,6 @@ export async function trackInfo(id: string, signal: AbortSignal) {
   const fields: Record<string, string> = {}
   const alias = (data.track.alia ?? data.track.alias ?? []).map(text).filter(Boolean).join('、')
   if (alias) fields['別名'] = alias
-  const published = new Date(data.track.publishTime || data.track.al?.publishTime || NaN)
-  if (Number.isFinite(published.getTime())) fields['發行日期'] = published.toISOString().slice(0, 10)
   return { track: neteaseSong(data.track), fields }
 }
 

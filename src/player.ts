@@ -243,9 +243,12 @@ async function appendPage(current: Feed) {
       seen.add(key)
       return true
     })
-    current.page++
-    current.scope = page.nextScope
-    if (!page.more) feed = undefined
+    const qq = page.more && page.nextScope !== 'netease' && added.some((t) => t.source !== 'netease')
+    const netease = page.more && page.nextScope !== 'qq' && added.some((t) => t.source === 'netease')
+    if (qq || netease) {
+      current.page++
+      current.scope = qq && netease ? 'all' : qq ? 'qq' : 'netease'
+    } else feed = undefined
     if (added.length) update({ tracks: tracks.concat(added) })
   } catch (error) {
     if (feed === current) console.warn('Station continuation failed', error)

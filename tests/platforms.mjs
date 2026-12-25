@@ -28,7 +28,7 @@ const ne = {
   fee: 1,
 }
 const list = { id: 42, name: '收藏清單'.repeat(10), trackCount: 2, own: true }
-const qqProfile = { str_musicid: '1', nickname: 'Summer' }
+const qqProfile = { str_musicid: '1234567890123456789', nickname: 'Summer', avatarUrl: '/note.svg' }
 const profile = { userId: 2, nickname: 'River', follows: 0, followeds: 27 }
 let signedIn = false
 let checks = 0
@@ -70,6 +70,16 @@ try {
     switch (url.pathname) {
       case '/api/login/status':
         return json({ data: { profile: qqProfile } })
+      case '/api/user/profile':
+        return json({
+          profile: {
+            ...qqProfile,
+            avatarUrl: 'https://example.invalid/photo',
+            publicId: 'summer-id',
+            listeningLevel: 4,
+            vipLevel: 7,
+          },
+        })
       case '/api/login/refresh':
         return json({ code: 200 })
       case '/api/user/liked-songs':
@@ -83,6 +93,8 @@ try {
         return json({ items: [ne] })
       case '/api/netease/status':
         return json({ profile: signedIn ? profile : null })
+      case '/api/netease/profile':
+        return json({ profile: { ...profile, level: 10, listenSongs: 1240 } })
       case '/api/netease/login/qr':
         if (req.method() === 'POST') return json({ key: 'test', url: 'https://example.invalid/login' })
         checks++
@@ -143,6 +155,8 @@ try {
   await page.locator('aside nav').getByText(list.name).waitFor()
   await account.locator('.account-user').press('Enter')
   const card = page.locator('.account-card:popover-open')
+  await card.getByText('Lv.10').waitFor()
+  await card.getByText('ID · 2').waitFor()
   await card.getByText('27').waitFor()
   await page.keyboard.press('Tab')
   assert.equal(await card.locator('button:focus').textContent(), '登出')
@@ -150,6 +164,15 @@ try {
   await shot('account')
   await page.keyboard.press('Escape')
   assert.ok(await account.locator('button:focus').count())
+  await page.locator('.account-row[data-source="qq"] .account-user').press('Enter')
+  await card.getByText('ID · summer-id', { exact: true }).waitFor()
+  await card.getByText('音樂 ID · ' + qqProfile.str_musicid, { exact: true }).waitFor()
+  await card.getByText('Lv.4', { exact: true }).waitFor()
+  await card.getByText('Lv.7', { exact: true }).waitFor()
+  await card.locator('.account-card-avatar img[src="/note.svg"]').evaluate((img) => img.decode())
+  await withinScreen(card)
+  await shot('qq-profile')
+  await page.keyboard.press('Escape')
   const before = searchCount
   await qqRow.locator('.favorite').press('Enter')
   await menu.getByText('網易雲音樂', { exact: true }).click()

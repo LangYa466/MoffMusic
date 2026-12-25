@@ -226,6 +226,10 @@ label.accent,
 .feedback.partial p {
   margin: 0;
 }
+.station-alternative {
+  color: var(--berry);
+  overflow-wrap: anywhere;
+}
 aside {
   display: flex;
   flex-direction: column;
@@ -401,6 +405,13 @@ aside nav .art {
   color: var(--muted);
   font-size: 12px;
 }
+.account-card-title .account-id {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
 .account-card-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -447,6 +458,10 @@ aside nav .art {
 }
 .account-card .account-card-actions button:last-child {
   color: var(--berry);
+}
+.account-card-actions button[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: progress;
 }
 .login-options {
   display: flex;

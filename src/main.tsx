@@ -18,7 +18,7 @@ import { ArtistPage, HeartPlaylist, Library, Radio, RecordPage, SearchBar, Searc
 import { LocalMusic, NeteaseLogin } from './features'
 import { platforms, useLoginTarget } from './source'
 import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
-import { AccountCard, LoginButton, openLogin, useAccount, usePlaylists } from './accounts'
+import { AccountCard, LoginButton, openLogin, useAccount, usePlaylists, type AccountStatus } from './accounts'
 import { FavoritesProvider } from './favorites'
 import { Cover, Feedback, playlistLink } from './shared'
 import { LyricsPage, Modal, QueuePanel, SidePlayer, Transport } from './transport'
@@ -38,12 +38,20 @@ declare global {
   }
 }
 
+function neteaseLoginRequired(error: unknown) {
+  return error instanceof LoginRequired && error.source === 'netease'
+}
+
 const cache = new QueryClient({
   queryCache: new QueryCache({
-    onError(error) {
-      if (error instanceof LoginRequired && error.source === 'netease') {
-        void cache.invalidateQueries({ queryKey: ['account', 'netease'] })
-      }
+    onSettled(data, error) {
+      // An aggregate page may succeed with QQ results even though NetEase signed out.
+      const expired =
+        error instanceof AggregateError ? error.errors.some(neteaseLoginRequired) : neteaseLoginRequired(error)
+      const pages = data && typeof data === 'object' && 'pages' in data ? data.pages : undefined
+      if (!expired && !(Array.isArray(pages) && pages.some((page) => neteaseLoginRequired(page?.warning)))) return
+      const queryKey = ['account', 'netease']
+      if (cache.getQueryData<AccountStatus>(queryKey)?.profile) void cache.invalidateQueries({ queryKey })
     },
   }),
   defaultOptions: { queries: { retry: false, staleTime: 60000, refetchOnWindowFocus: false } },
@@ -237,7 +245,7 @@ function useAccountChanges(source: Source, id: string | null | undefined) {
         predicate: ({ queryKey }) =>
           queryKey[1] === source &&
           String(queryKey.at(-1)) === before &&
-          ['library', 'likes', 'own', 'account-detail'].includes(String(queryKey[0])),
+          ['library', 'likes', 'own', 'account-detail', 'playlist'].includes(String(queryKey[0])),
       })
     }
     void cache.resetQueries({

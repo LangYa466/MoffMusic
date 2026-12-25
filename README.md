@@ -20,6 +20,7 @@ MoffMusic 是支援本機音樂、QQ 音樂和網易雲音樂的非官方桌面�
 ![MoffMusic 深色首頁、浮動播放列與右側同步歌詞](media/home.webp)
 
 - 搜尋歌曲、專輯、歌手和歌單。搜尋與電台預設合併兩個平台，也能只選其中一個。最近搜尋保存在本機，可逐筆移除或清空。
+- 網易雲音樂未提供當天的每日歌曲時，會標明改用的個人推薦歌單。按「更新推薦」可重新查詢，點歌單名稱可看完整曲目。
 - 點歌曲旁的紅心，選「資料庫（我喜歡）」可保存在這台裝置。選平台則可加入該帳號的紅心歌單或自建歌單。跨平台時請先搜尋並確認對應版本。
 - 一起聽使用 QQ 音樂房間，需要登入 QQ 音樂。網易雲歌曲須先配對到相符的 QQ 音樂版本，不能直接分享本機檔案。
 - 側欄與全螢幕支援逐字歌詞、翻譯、音譯、對唱、和聲與點行跳轉。繁簡轉換保留原用詞。
@@ -68,6 +69,8 @@ Linux 需有可用且已解鎖的 KWallet 或 Secret Service（如 GNOME Keyring
 ## 致謝 · Thanks
 
 特別感謝 [amtoaer/Lyrune](https://github.com/amtoaer/lyrune) 分享 QQ 音樂客戶端的實作，讓我們能參考[登入保存與續期](https://github.com/amtoaer/lyrune/blob/3de187db3af3381783b1eeb5b80eb002909b5fcc/crates/lyrune-api/src/account.rs)，並對照[分類搜尋](https://github.com/amtoaer/lyrune/blob/3de187db3af3381783b1eeb5b80eb002909b5fcc/crates/lyrune-api/src/client/search.rs)、收藏、歌單分頁、歌手與專輯的請求格式。
+
+網易雲音樂的推薦、歌單與歌詞參考 [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next/tree/4f6dab8e760eed52d4f449e492d5aea8b85c2995/electron/main/apis/netease/modules)，QQ 音樂的個人主頁與會員資料亦對照 [QQMusicApi](https://github.com/L-1124/QQMusicApi/blob/06692aa1e68e0b5c3fadab75b04fab2b42a84314/qqmusic_api/modules/user.py)。
 
 - [QQ Music API](https://github.com/yakult-green-tea/qq-music-api) — QQ 音樂登入、曲庫與播放服務。
 - [AMLL](https://github.com/amll-dev/applemusic-like-lyrics) — 歌詞解析、逐字渲染與動態封面背景。

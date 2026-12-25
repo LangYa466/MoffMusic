@@ -65,9 +65,17 @@ export function nextCursor<T extends { items: SearchItem[] }>(cursor: Cursor | u
   return next.qq !== undefined || next.netease !== undefined ? next : undefined
 }
 
-async function combine<T, U>(left: Promise<T> | undefined, right: Promise<U> | undefined, signal: AbortSignal) {
+async function combine<T, U>(
+  left: Promise<T> | undefined,
+  right: Promise<U> | undefined,
+  signal: AbortSignal,
+  reportBoth = false,
+) {
   const [a, b] = await Promise.allSettled([left, right])
   signal.throwIfAborted()
+  if (reportBoth && a.status === 'rejected' && b.status === 'rejected') {
+    throw new AggregateError([a.reason, b.reason], '兩個音樂平台都無法載入推薦。')
+  }
   if (a.status === 'rejected' && (!right || b.status === 'rejected')) throw a.reason
   if (b.status === 'rejected' && !left) throw b.reason
   const failed = a.status === 'rejected' ? 'qq' : b.status === 'rejected' ? 'netease' : undefined
@@ -160,9 +168,31 @@ export async function station(group: Group, page: number, signal: AbortSignal, s
     scope !== 'netease' ? qqStation(group, page, signal) : undefined,
     scope !== 'qq' ? netease.station(group, page, signal) : undefined,
     signal,
+    true,
   )
   const nextScope: Scope = a?.more && b?.more ? 'all' : a?.more ? 'qq' : b?.more ? 'netease' : scope
-  return { tracks: interleave(a?.tracks ?? [], b?.tracks ?? []), more: !!(a?.more || b?.more), nextScope, warning }
+  return {
+    tracks: interleave(a?.tracks ?? [], b?.tracks ?? []),
+    more: !!(a?.more || b?.more),
+    nextScope,
+    warning,
+    alternative: b?.alternative,
+    emptyDaily: group === 'daily' && b?.tracks.length === 0,
+  }
+}
+
+type StationPage = { more: boolean; nextScope: Scope; items: Song[]; warning?: Error }
+
+export function nextStationPage(last: StationPage, pages: StationPage[]) {
+  if (!last.more) return
+  const page = pages.length + 1
+  const cursor = nextCursor(
+    { qq: last.nextScope === 'netease' ? undefined : page, netease: last.nextScope === 'qq' ? undefined : page },
+    pages,
+  )
+  if (!cursor) return
+  const scope: Scope = cursor.qq && cursor.netease ? 'all' : cursor.qq ? 'qq' : 'netease'
+  return { page, scope }
 }
 
 export async function collection(kind: string, id: string, signal: AbortSignal, source: Source = 'qq') {
@@ -184,6 +214,7 @@ export async function recommended({ pageParam: pages, signal }: { pageParam: Cur
     pages.qq !== undefined ? qqRecommended({ pageParam: pages.qq, signal }) : undefined,
     pages.netease !== undefined ? netease.recommend({ pageParam: pages.netease, signal }) : undefined,
     signal,
+    true,
   )
   const qqNext = advance(pages.qq, a?.next, a?.items)
   const neteaseNext = advance(pages.netease, b?.next, b?.items)

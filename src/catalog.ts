@@ -59,16 +59,32 @@ export function image(url: unknown) {
 export function art(mid: string, artist = false) {
   return mid ? `https://y.gtimg.cn/music/photo_new/T00${artist ? 1 : 2}R500x500M000${mid}.jpg` : ''
 }
-export function singer(raw: Raw): Artist {
+function artistCredit(raw: Raw, flat: boolean): Artist {
+  // On a flattened credit, mid and name belong to the song or album.
+  const mid = raw.singerMID || raw.singerMid || raw.singer_mid || raw.singermid
+  const name = raw.singer_name || raw.singername
   return {
-    mid: raw.singerMID || raw.singerMid || raw.singer_mid || raw.singermid || raw.mid || '',
-    name: text(raw.singer_name || raw.singername || raw.name || raw.singerName || raw.title),
+    mid: mid || (!flat && raw.mid) || '',
+    name: text(name || (!flat && raw.name) || raw.singerName || (!flat && raw.title)),
   }
+}
+export function singer(raw: Raw): Artist {
+  return artistCredit(raw, false)
 }
 function artists(item: Raw) {
   const list = item.singer ?? item.singers ?? item.singer_list
-  if (Array.isArray(list)) return list.map(singer).filter((a) => a.name)
-  return item.singername || item.singer_name ? [singer(item)] : []
+  if (Array.isArray(list)) {
+    const credits: Artist[] = []
+    for (const entry of list) {
+      if (!entry) continue
+      const artist = singer(entry)
+      if (artist.name) credits.push(artist)
+    }
+    if (credits.length) return credits
+  }
+  if (!item.singer_name && !item.singername && !item.singerName) return []
+  const credit = artistCredit(item, true)
+  return credit.name ? [credit] : []
 }
 export function album(raw: Raw): Album {
   const a = raw.albumInfo || raw
@@ -109,17 +125,25 @@ export function song(raw: Raw): Song {
   }
 }
 export function songs(data: Raw[]): Song[] {
-  return data.map(song).filter((s) => s.mid && s.name)
+  const tracks: Song[] = []
+  for (const raw of data) {
+    if (!raw) continue
+    const track = song(raw)
+    if (track.mid && track.name) tracks.push(track)
+  }
+  return tracks
 }
 export function playlist(raw: Raw, library = false): Playlist {
   const p = raw.basic || raw
   const dirId = Number(p.dirId ?? p.dirid)
   const dirType = p.dirType ?? p.dirtype
   const own = library && !!(p.dirName || p.dirname) && dirId > 0
+  const creator = p.creator || p.creatorInfo || p.creator_info
+  const count = Number(p.songNum ?? p.songnum ?? p.song_cnt ?? p.total_song_num ?? p.song_count)
   return {
     id: String(p.tid || p.dissid || p.dissId || p.disstid || p.dissid_str || p.id || ''),
     name: text(p.dirName || p.dirname || p.dissname || p.dissName || p.title || p.name || p.diss_name),
-    count: p.songNum ?? p.songnum ?? p.song_cnt ?? p.total_song_num ?? p.song_count,
+    count: Number.isSafeInteger(count) && count >= 0 ? count : undefined,
     cover: image(
       p.bigpicUrl ||
         p.picUrl ||
@@ -134,7 +158,11 @@ export function playlist(raw: Raw, library = false): Playlist {
         p.cover?.url ||
         p.cover,
     ),
-    owner: text(p.nick || p.creator?.name || p.creator?.nick || p.nickname || p.creator || p.author),
+    owner:
+      text(p.creatorName || p.creator_name || p.host_nick || p.hostname || p.nick || p.nickname) ||
+      text(creator?.name || creator?.nick || creator?.nickname || creator?.host_nick || creator?.hostname) ||
+      text(creator) ||
+      text(p.author),
     own,
     writable:
       own && Number.isInteger(dirId) && dirId < 200 && (dirType === undefined || dirType === 0 || dirType === '0'),
@@ -218,9 +246,10 @@ export async function library({ signal }: { signal: AbortSignal }) {
   while (true) {
     const data = await api('/user/playlist', { favoriteOffset: offset }, undefined, signal)
     for (const raw of data.playlist) {
+      if (!raw) continue
       const item = playlist(raw, true)
       const p = raw.basic || raw
-      if (item.id && Number(p.dirId ?? p.dirid) !== 201 && !items.has(item.id)) items.set(item.id, item)
+      if (item.id && item.name && Number(p.dirId ?? p.dirid) !== 201 && !items.has(item.id)) items.set(item.id, item)
     }
     if (!(data.nextFavoriteOffset > offset)) return [...items.values()]
     offset = data.nextFavoriteOffset
@@ -254,7 +283,10 @@ export async function personal(signal: AbortSignal, tid?: string) {
   }
 }
 export async function recommended({ pageParam, signal }: { pageParam: number; signal: AbortSignal }) {
-  const data = await api('/recommend/playlists', { limit: 30, offset: pageParam }, undefined, signal)
+  const data = await api('/recommend/playlists', { limit: 30, offset: pageParam }, undefined, signal).catch((error) => {
+    if (pageParam > 0 && error instanceof NoContent) return { playlists: [], more: false, next: undefined }
+    throw error
+  })
   const items = (data.playlists as Raw[]).map((p) => playlist(p))
   return { items, next: data.more ? (data.next as number) : undefined }
 }

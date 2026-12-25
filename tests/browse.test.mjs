@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { collection, nextCursor, recommended, search, station, uniqueItems } from '../src/music.ts'
+import { collection, nextCursor, nextStationPage, recommended, search, station, uniqueItems } from '../src/music.ts'
 import { neteasePlaylist } from '../src/netease.ts'
 
 function routes(t, handler) {
@@ -75,6 +75,56 @@ test('partial station failures preserve playable results and identify the accoun
   await station('radar', 2, t.signal, first.nextScope)
   assert.equal(calls.filter(([path]) => path === '/api/netease/station').length, 1)
   await assert.rejects(station('radar', 1, t.signal, 'netease'), { source: 'netease' })
+})
+
+test('daily surfaces both guest login choices and still scopes single-provider failures', async (t) => {
+  routes(t, () => new Response(null, { status: 401 }))
+  await assert.rejects(station('daily', 1, t.signal), (error) => {
+    assert.deepEqual(
+      error.errors.map((failure) => failure.source),
+      ['qq', 'netease'],
+    )
+    return true
+  })
+  await assert.rejects(station('daily', 1, t.signal, 'qq'), { source: 'qq' })
+})
+
+test('mixed radar stops repeated tracks per platform and sends only the advancing cursor', async (t) => {
+  const calls = routes(t, (path, n) =>
+    path === '/api/recommend/radar'
+      ? { songs: [{ mid: '7', name: 'Radio' }], more: true }
+      : { tracks: [{ id: n === 2 ? 7 : 8, name: 'FM' }], more: true },
+  )
+  const pages = []
+  async function load({ page, scope }) {
+    const { tracks, ...result } = await station('radar', page, t.signal, scope)
+    pages.push({ items: tracks, ...result })
+    return nextStationPage(pages.at(-1), pages)
+  }
+  const second = await load({ page: 1, scope: 'all' })
+  const third = await load(second)
+  assert.deepEqual(third, { page: 3, scope: 'netease' })
+  assert.equal(await load(third), undefined)
+  assert.deepEqual(calls.at(-1), ['/api/netease/station', '3', null])
+  assert.deepEqual(
+    uniqueItems(pages).map((item) => item.name),
+    ['Radio', 'FM', 'FM'],
+  )
+})
+
+test('guess continues QQ without repeating a finished NetEase batch', async (t) => {
+  const calls = routes(t, (path) =>
+    path === '/api/user/guess-you-like'
+      ? { songs: [{ mid: 'a', name: 'Radio' }] }
+      : { tracks: [{ id: 1, name: 'Batch' }], more: false },
+  )
+  const first = await station('guess', 1, t.signal)
+  const second = await station('guess', 2, t.signal, first.nextScope)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(
+    second.tracks.map((track) => track.name),
+    ['Radio'],
+  )
 })
 
 test('empty or nonadvancing search pages terminate even when the upstream reports more', async (t) => {

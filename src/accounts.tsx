@@ -11,12 +11,15 @@ import { useLoginTarget } from './source'
 
 type Profile = {
   str_musicid?: string
-  musicid?: number
+  musicid?: string | number
+  publicId?: string
   nickname?: string
   nick?: string
   userId?: number
   avatarUrl?: string
   level?: number
+  listeningLevel?: number
+  vipLevel?: number
   listenSongs?: number
   playlistCount?: number
   followeds?: number
@@ -108,10 +111,12 @@ export function LoginButton({ source = 'qq' }: { source?: Source }) {
   )
 }
 
-function Avatar({ url, size }: { url?: string; size: number }) {
+function Avatar({ url, fallback, size }: { url?: string; fallback?: string; size: number }) {
   const [failed, setFailed] = useState('')
   return url && url !== failed ? (
     <img src={image(url)} alt="" referrerPolicy="no-referrer" onError={() => setFailed(url)} />
+  ) : fallback && fallback !== url ? (
+    <Avatar url={fallback} size={size} />
   ) : (
     <CircleUserRound size={size} />
   )
@@ -162,32 +167,47 @@ function AccountDetails({ source, profile, onLogout }: CardProps) {
   const account = useAccount(source)
   const detail = useQuery({
     queryKey: ['account-detail', source, account.id],
-    enabled: source === 'qq',
+    enabled: !!account.id,
     queryFn: async ({ signal }) => {
-      const vip = await api('/user/vip', {}, undefined, signal)
-      return { level: vip.upstream?.iMusicLevel as number | undefined }
+      const result = await api(source === 'qq' ? '/user/profile' : '/netease/profile', {}, undefined, signal)
+      if (profileId(result.profile) !== account.id) throw new Error('帳號已變更，請重新整理。')
+      return { profile: result.profile as Profile, partial: !!result.partial }
     },
   })
+  const details = detail.data?.profile ?? profile
+  const level = details.listeningLevel ?? details.level
   const rows = [
-    ['等級', source === 'qq' ? detail.data?.level : profile.level],
-    ['追蹤', profile.follows],
-    ['粉絲', profile.followeds],
-    ['累計聽歌', profile.listenSongs],
-    ['歌單數', profile.playlistCount],
+    [
+      source === 'netease' ? '等級' : details.listeningLevel != null ? '聽歌等級' : '音樂等級',
+      level != null ? `Lv.${level}` : undefined,
+    ],
+    ['會員等級', details.vipLevel != null && details.vipLevel > 0 ? `Lv.${details.vipLevel}` : undefined],
+    ['追蹤', details.follows],
+    ['粉絲', details.followeds],
+    ['累計聽歌', details.listenSongs],
+    ['歌單數', details.playlistCount],
   ] as const
   const facts = rows.filter(([, value]) => value != null)
   return (
     <>
       <div className="account-card-head">
         <span className="account-card-avatar">
-          <Avatar url={profile.avatarUrl} size={42} />
+          <Avatar url={details.avatarUrl} fallback={profile.avatarUrl} size={42} />
         </span>
         <div className="account-card-title">
-          <strong>{tr(profile.nickname || profile.nick || sources[source])}</strong>
+          <strong>{tr(details.nickname || profile.nickname || profile.nick || sources[source])}</strong>
           <span>
             <PlatformMark source={source} size={16} />
             {tr(sources[source])}
           </span>
+          {details.publicId && details.publicId !== account.id && (
+            <span className="account-id">ID · {details.publicId}</span>
+          )}
+          {account.id && (
+            <span className="account-id">
+              {tr(source === 'qq' ? '音樂 ID' : 'ID')} · {account.id}
+            </span>
+          )}
         </div>
       </div>
       {!!facts.length && (
@@ -205,18 +225,19 @@ function AccountDetails({ source, profile, onLogout }: CardProps) {
           {tr('載入詳細資料…')}
         </p>
       )}
-      {(detail.isError || account.isError) && (
+      {(detail.isError || detail.data?.partial || account.isError) && (
         <p className="account-card-state" role="status">
           {tr('暫時無法取得詳細資料，請再更新一次。')}
         </p>
       )}
       <div className="account-card-actions">
         <button
+          aria-disabled={account.isFetching || detail.isFetching}
           onClick={() => {
+            if (account.isFetching || detail.isFetching) return
             void account.refetch()
-            if (source === 'qq') void detail.refetch()
+            if (account.id) void detail.refetch()
           }}
-          disabled={account.isFetching || detail.isFetching}
         >
           {tr('更新資料')}
         </button>

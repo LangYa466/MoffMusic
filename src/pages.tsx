@@ -5,6 +5,7 @@ import {
   album,
   art,
   categories,
+  LoginRequired,
   songs,
   sources,
   stations,
@@ -27,6 +28,7 @@ import {
   trackInfo,
   uniqueItems,
   nextCursor,
+  nextStationPage,
   type Cursor,
 } from './music'
 import { neteaseAlbum, neteaseSongs } from './netease'
@@ -125,10 +127,34 @@ function StationArt({ kind }: { kind: string }) {
     </svg>
   )
 }
+function useRecommendationDay() {
+  const [day, setDay] = useState(() => new Date().toDateString())
+  useEffect(() => {
+    const now = new Date()
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    const update = () => setDay(new Date().toDateString())
+    const timer = window.setTimeout(update, midnight.getTime() - now.getTime())
+    window.addEventListener('focus', update)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', update)
+    }
+  }, [day])
+  return day
+}
+
+function RecommendationError({ error, retry }: { error: Error; retry: () => void }) {
+  if (!(error instanceof AggregateError) || !error.errors.some((failure) => failure instanceof LoginRequired)) {
+    return <Feedback error={error} retry={retry} />
+  }
+  return error.errors.map((failure, i) => <Feedback key={i} error={failure} retry={retry} />)
+}
+
 export function Today({ home = false }: { home?: boolean }) {
   const tr = useText()
+  const day = useRecommendationDay()
   const list = useInfiniteQuery({
-    queryKey: ['today'],
+    queryKey: ['today', day],
     queryFn: ({ pageParam, signal }) => recommended({ pageParam, signal }),
     initialPageParam: { qq: 0, netease: 1 } as Cursor,
     getNextPageParam: (last, pages) => nextCursor(last.next, pages),
@@ -184,39 +210,68 @@ export function Today({ home = false }: { home?: boolean }) {
         </div>
       )}
       {list.error && (
-        <Feedback error={list.error} retry={list.isFetchNextPageError ? list.fetchNextPage : list.refetch} />
+        <RecommendationError error={list.error} retry={list.isFetchNextPageError ? list.fetchNextPage : list.refetch} />
       )}
     </>
   )
 }
 export function Radio({ group, source }: { group: Group; source?: Source }) {
   const tr = useText()
+  const client = useQueryClient()
+  const day = useRecommendationDay()
   const scope: Source | 'all' = source ?? 'all'
   const q = useInfiniteQuery({
-    queryKey: ['radio', group, scope],
+    queryKey: ['radio', group, scope, group === 'daily' ? day : undefined],
     initialPageParam: { page: 1, scope },
     queryFn: async ({ pageParam, signal }) => {
       const { tracks, ...result } = await station(group, pageParam.page, signal, pageParam.scope)
       return { ...result, items: tracks }
     },
-    getNextPageParam: (last, _, current) => (last.more ? { page: current.page + 1, scope: last.nextScope } : undefined),
+    getNextPageParam: nextStationPage,
   })
   const tracks = useMemo(() => q.data && uniqueItems(q.data.pages), [q.data])
   const warning = q.data?.pages.find((page) => page.warning)?.warning
-  const continuation =
-    q.hasNextPage && q.data
-      ? { group, page: q.data.pages.length + 1, scope: q.data.pages.at(-1)?.nextScope }
-      : undefined
+  const first = q.data?.pages[0]
+  const alternative = first?.alternative
+  const continuation = useMemo(() => {
+    if (!q.data) return
+    const { pages } = q.data
+    const next = nextStationPage(pages.at(-1)!, pages)
+    if (next) return { group, ...next }
+  }, [group, q.data])
   const stationLink = (value?: Source) => `#${group}${value ? `?source=${value}` : ''}`
+  const refresh = () => client.invalidateQueries({ queryKey: ['radio', group] })
   return (
     <>
-      <h1>{tr(stations[group])}</h1>
+      <div className="line">
+        <h1>{tr(stations[group])}</h1>
+        <button aria-label={tr('更新推薦')} title={tr('更新推薦')} disabled={q.isFetching} onClick={refresh}>
+          <RefreshCw size={18} />
+        </button>
+      </div>
       <SourceFilters source={source} href={stationLink} />
-      {warning && <Feedback partial error={warning} retry={q.refetch} />}
-      {tracks && (!warning || tracks.length > 0) && <TrackSection tracks={tracks} source={continuation} />}
-      {(q.isPending || q.error) && (
-        <Feedback error={q.error} retry={q.isFetchNextPageError ? q.fetchNextPage : q.refetch} />
+      {warning && <Feedback partial error={warning} retry={refresh} />}
+      {alternative && (
+        <div className="feedback partial" role="status">
+          <p>
+            {tr('網易雲音樂今天沒有提供每日歌曲，改用今日推薦歌單')}
+            <a className="station-alternative" href={playlistLink(alternative)}>
+              {tr(`「${alternative.name}」`)}
+            </a>
+          </p>
+        </div>
       )}
+      {first?.emptyDaily && (
+        <p className="feedback partial" role="status">
+          {tr('網易雲音樂今天尚未提供每日推薦，稍後可按「更新推薦」再試。')}
+        </p>
+      )}
+      {tracks && tracks.length > 0 && <TrackSection tracks={tracks} source={continuation} />}
+      {tracks?.length === 0 && !first?.emptyDaily && !warning && !q.error && (
+        <p className="feedback">{tr('目前沒有歌曲')}</p>
+      )}
+      {q.isPending && <Feedback error={null} />}
+      {q.error && <RecommendationError error={q.error} retry={q.isFetchNextPageError ? q.fetchNextPage : refresh} />}
       {q.hasNextPage && !q.isFetchNextPageError && (
         <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>
           {tr('載入更多歌曲')}
@@ -567,10 +622,11 @@ export function RecordPage({
   const platform = source ?? 'qq'
   const account = useAccount(platform)
   const own = kind === 'own'
-  const owner = account.id
+  // NetEase radar playlists use the same public ID for different listeners.
+  const personalized = platform === 'netease' && kind === 'playlist'
   const q = useQuery({
-    queryKey: own ? [kind, platform, id, owner] : [kind, platform, id],
-    enabled: !own || !!account.data,
+    queryKey: own || personalized ? [kind, platform, id, account.id] : [kind, platform, id],
+    enabled: own ? !!account.data : !personalized || !account.isPending,
     queryFn: ({ signal }) => collection(kind, id, signal, platform),
   })
   if (own && !account.data)
