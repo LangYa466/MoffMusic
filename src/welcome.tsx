@@ -6,16 +6,14 @@ import {
   Headphones,
   Keyboard,
   ListMusic,
-  QrCode,
   SlidersHorizontal,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { changeLanguage, useLanguage, useText, type Language } from './language'
-import { usePlayer } from './player'
-import { Glyph } from './icons'
-import { useAccount } from './shared'
+import { Glyph, PlatformMark } from './icons'
+import { openLogin, useAccount } from './accounts'
 
 export const useGuide = create(() => ({ open: !location.hash && localStorage.getItem('moff.welcome') !== 'done' }))
 export function showGuide() {
@@ -87,7 +85,8 @@ export function LanguagePicker() {
 const headings = ['歡迎使用 MoffMusic', '從哪裡開始聽？', '掌握播放與歌詞']
 export function Welcome() {
   const tr = useText()
-  const account = useAccount()
+  const qq = useAccount('qq')
+  const netease = useAccount('netease')
   const ref = useRef<HTMLDialogElement>(null)
   const [page, setPage] = useState(0)
   useEffect(() => {
@@ -98,10 +97,11 @@ export function Welcome() {
   useEffect(() => {
     ref.current?.querySelector('h1')?.focus()
   }, [page])
-  function finish(destination?: 'local' | 'login' | 'home') {
+  function finish(destination?: 'local' | 'qq-login' | 'netease-login' | 'home') {
     localStorage.setItem('moff.welcome', 'done')
     useGuide.setState({ open: false })
-    if (destination === 'login') usePlayer.setState({ panel: 'login' })
+    if (destination === 'qq-login') openLogin('qq')
+    else if (destination === 'netease-login') openLogin('netease')
     else if (destination) location.hash = destination
   }
   return (
@@ -121,7 +121,7 @@ export function Welcome() {
         </h1>
         {page === 0 && (
           <>
-            <p>{tr('把電腦裡的音樂與 QQ 音樂歌單放在一起聽。先選擇介面和歌詞的顯示語言。')}</p>
+            <p>{tr('把電腦裡的音樂與 QQ 音樂、網易雲音樂歌單放在一起聽。先選擇介面和歌詞的顯示語言。')}</p>
             <LanguagePicker />
             <small>{tr('主題、語言和新手引導，隨時可在「設定 → 外觀」找到。')}</small>
           </>
@@ -136,15 +136,23 @@ export function Welcome() {
               </span>
               <ChevronRight />
             </button>
-            <button className="choice" onClick={() => finish(account.data ? 'home' : 'login')}>
-              <QrCode />
+            <button className="choice" onClick={() => finish(qq.data ? 'home' : 'qq-login')}>
+              <PlatformMark source="qq" />
               <span>
-                {tr(account.data ? '前往首頁' : '登入 QQ 音樂')}
+                {tr(qq.data ? '前往首頁（QQ 音樂）' : '登入 QQ 音樂')}
                 <small>{tr('使用手機掃碼讀取個人歌單、推薦與可播放的歌曲。')}</small>
               </span>
               <ChevronRight />
             </button>
-            <small>{tr('這是非官方客戶端。只有使用線上功能時才需要連線到 QQ 音樂。')}</small>
+            <button className="choice" onClick={() => finish(netease.data ? 'home' : 'netease-login')}>
+              <PlatformMark source="netease" />
+              <span>
+                {tr(netease.data ? '前往首頁（網易雲音樂）' : '登入網易雲音樂')}
+                <small>{tr('使用手機掃碼讀取網易雲歌單、喜好與可播放的歌曲。')}</small>
+              </span>
+              <ChevronRight />
+            </button>
+            <small>{tr('這是非官方客戶端。只有使用線上功能時才需要連線到 QQ 音樂與網易雲音樂。')}</small>
           </>
         )}
         {page === 2 && (

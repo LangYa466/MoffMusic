@@ -1,10 +1,23 @@
 import { create } from 'zustand'
-import { api, LoginRequired, song, station, stream, type Group, type Song } from './catalog.ts'
+import {
+  api,
+  LoginRequired,
+  PlaybackUnavailable,
+  song,
+  songKey,
+  sources,
+  stream,
+  type Group,
+  type Song,
+  type Source,
+} from './catalog.ts'
+import { station } from './music.ts'
 import type { RoomReport } from './listen.ts'
 import { modes, moveAt, removeAt, step, type Queue } from './queue.ts'
 import { equalizer, type Sound } from './sound.ts'
 import { configure, usePreferences } from './preferences.ts'
 import { useLanguage } from './language.ts'
+import { useLoginTarget } from './source.ts'
 
 const audio = new Audio()
 const storedVolume = Number(localStorage.getItem('moff.volume') ?? 0.75)
@@ -95,7 +108,8 @@ type RoomTarget = { playing: boolean; position: () => number }
 let target: RoomTarget | undefined
 let startPosition: (() => number) | undefined
 let pending: AbortController | undefined
-let loginResume = false
+let loginResume: Source | undefined
+let previewing = false
 let roomActive = false
 let context: AudioContext | undefined
 let applySound: ((sound: Sound) => void) | undefined
@@ -145,7 +159,10 @@ function mediaInfo() {
   const info = track
     ? {
         // Room songs have a numeric ID before the playback MID is resolved.
-        id: !track.local && Number.isSafeInteger(track.id) && track.id > 0 ? `qq:${track.id}` : track.mid,
+        id:
+          !track.local && Number.isSafeInteger(track.id) && track.id > 0
+            ? `${track.source ?? 'qq'}:${track.id}`
+            : songKey(track),
         title: t(track.name),
         artists: track.artists.map((a) => t(a.name)),
         album: t(track.album.name),
@@ -202,30 +219,32 @@ audio.onpause = () => {
 audio.onended = () => {
   if (!audio.ended || target?.playing === false) return
   update({ playing: false, loading: false })
-  skip(1, true)
+  if (!previewing) skip(1, true)
   syncTransport()
 }
 audio.onerror = () => {
   if (audio.error) update({ loading: false, playing: false, error: '無法播放這個音訊，請檢查網路或改播其他歌曲。' })
 }
 
-export type StationSource = { group: Group; page: number }
+export type StationSource = { group: Group; page: number; scope?: Source | 'all' }
 type Feed = StationSource & { controller: AbortController; loading?: Promise<void> }
 let feed: Feed | undefined
 let waiting = 0
 
 async function appendPage(current: Feed) {
   try {
-    const page = await station(current.group, current.page, current.controller.signal)
+    const page = await station(current.group, current.page, current.controller.signal, current.scope)
     if (feed !== current) return
     const { tracks } = state()
-    const seen = new Set(tracks.map((t) => t.mid))
+    const seen = new Set(tracks.map(songKey))
     const added = page.tracks.filter((t) => {
-      if (seen.has(t.mid)) return false
-      seen.add(t.mid)
+      const key = songKey(t)
+      if (seen.has(key)) return false
+      seen.add(key)
       return true
     })
     current.page++
+    current.scope = page.nextScope
     if (!page.more) feed = undefined
     if (added.length) update({ tracks: tracks.concat(added) })
   } catch (error) {
@@ -247,6 +266,8 @@ export function play(tracks: Song[], index = 0, history: number[] = [], autoplay
 }
 
 export function hasSongMid(track: Song) {
+  if (track.source === 'netease')
+    return Number.isSafeInteger(track.id) && track.id > 0 && track.mid === String(track.id)
   return typeof track.mid === 'string' && /^[A-Za-z0-9]{1,64}$/.test(track.mid) && track.mid !== String(track.id)
 }
 
@@ -262,11 +283,12 @@ async function playCurrent(
   let track = tracks[index]
   target = room
   startPosition = autoplay ? (room?.position ?? (position ? () => position : undefined)) : undefined
-  const resolve = !!track && !track.local && !hasSongMid(track) && (autoplay || !!room)
+  const resolve = !!track && !track.local && track.source !== 'netease' && !hasSongMid(track) && (autoplay || !!room)
   pending?.abort()
   pending = track ? new AbortController() : undefined
   const request = pending
-  loginResume = false
+  loginResume = undefined
+  previewing = false
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
@@ -302,14 +324,38 @@ async function playCurrent(
       enableAudio()
     }
     if (feed && tracks.length - index - 1 <= 2) feed.loading ??= appendPage(feed)
-    const url = await stream(track, request.signal, usePreferences.getState().quality)
+    const quality = usePreferences.getState().quality
+    let playback
+    try {
+      playback = await stream(track, request.signal, quality)
+    } catch (error) {
+      if (request.signal.aborted || track.source === 'netease' || roomActive) throw error
+      if (!(error instanceof LoginRequired || error instanceof PlaybackUnavailable)) throw error
+      // Joining a room must replace even an in-flight preview of the same track.
+      previewing = true
+      playback = await stream(track, request.signal, quality, true).catch(() => {
+        throw error
+      })
+    }
     if (request.signal.aborted) return
-    audio.src = url
+    previewing = !!playback.preview
+    audio.src = playback.url
     playbackSettings()
     await audio.play()
+    if (request.signal.aborted) return
+    if (playback.preview) {
+      const length = playback.durationMs ? playback.durationMs / 1000 : audio.duration
+      const seconds = Number.isFinite(length) ? Math.round(length) : 0
+      const provider = sources[track.source ?? 'qq']
+      update({
+        notice: `${provider}僅提供《${track.name}》${seconds > 0 ? ` ${seconds} 秒` : ''}試聽`,
+      })
+    }
   } catch (error) {
     if (request.signal.aborted) return
-    loginResume = error instanceof LoginRequired
+    if (!audio.getAttribute('src')) previewing = false
+    loginResume = error instanceof LoginRequired ? error.source : undefined
+    if (loginResume) useLoginTarget.setState({ source: loginResume })
     update({
       loading: false,
       playing: false,
@@ -323,11 +369,15 @@ async function playCurrent(
     })
   }
 }
-export function loginComplete() {
+export function loginComplete(source: Source) {
   update({ panel: '' })
-  if (!loginResume) return
+  const { tracks, index, history, position, playing, loading } = state()
+  if (previewing && (tracks[index]?.source ?? 'qq') === source) {
+    void playCurrent(tracks, index, history, playing || loading || audio.ended, undefined, audio.ended ? 0 : position)
+    return
+  }
+  if (loginResume !== source) return
   if (!target) return toggle()
-  const { tracks, index, history } = state()
   void playCurrent(tracks, index, history, target.playing, target)
 }
 export function toggle() {
@@ -372,7 +422,7 @@ function pause() {
   waiting++
   pending?.abort()
   startPosition = undefined
-  loginResume = false
+  loginResume = undefined
   audio.pause()
   update({ loading: false, playing: false, position: playbackPosition() })
 }
@@ -382,7 +432,7 @@ export function releaseRoomPlayback() {
   roomActive = false
   target = undefined
   startPosition = undefined
-  loginResume = false
+  loginResume = undefined
   if (state().loading) pause()
   playbackSettings()
   syncTransport()
@@ -405,6 +455,8 @@ export function followRoomTrack(tracks: Song[], index: number, room: RoomTarget)
     !current ||
     !track ||
     current.local ||
+    previewing ||
+    (current.source ?? 'qq') !== (track.source ?? 'qq') ||
     current.id !== track.id ||
     (hasSongMid(track) && current.mid !== track.mid)
   ) {

@@ -1,40 +1,62 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, RefreshCw, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   album,
-  api,
   art,
   categories,
-  collection,
-  library,
-  playlist,
-  recommended,
-  singer,
   songs,
-  station,
+  sources,
   stations,
-  text,
   time,
-  trackInfo,
+  type Album,
   type Category,
   type Group,
   type Playlist,
+  type Song,
+  type Source,
 } from './catalog'
+import {
+  artistAlbums,
+  artistDetail,
+  artistSongs,
+  collection,
+  recommended,
+  search,
+  station,
+  trackInfo,
+  uniqueItems,
+  nextCursor,
+  type Cursor,
+} from './music'
+import { neteaseAlbum, neteaseSongs } from './netease'
+import { LoginButton, useAccount, useLikes, usePlaylists } from './accounts'
+import { heartPlaylistName } from './favorites'
 import { usePlayer } from './player'
 import { useText } from './language'
-import {
-  Artists,
-  Cover,
-  Feedback,
-  link,
-  LoginButton,
-  playlistLink,
-  TrackList,
-  TrackSection,
-  useAccount,
-  useLibraryLikes,
-} from './shared'
+import { PlatformMark } from './icons'
+import { useLocalLikes } from './local-likes'
+import { useSearchHistory } from './search-history'
+import { Artists, Cover, Feedback, link, playlistLink, TrackList, TrackSection } from './shared'
+
+function SourceFilters({ source, href }: { source?: Source; href: (value?: Source) => string }) {
+  const tr = useText()
+  return (
+    <div className="filters source-filters" role="group" aria-label={tr('音樂來源')}>
+      {([undefined, 'qq', 'netease'] as const).map((value) => (
+        <a
+          key={value ?? 'all'}
+          className={source === value ? 'active' : ''}
+          aria-current={source === value ? 'true' : undefined}
+          href={href(value)}
+        >
+          {value && <PlatformMark source={value} size={16} />}
+          {tr(value ? sources[value] : '聚合')}
+        </a>
+      ))}
+    </div>
+  )
+}
 
 function Playlists({ items }: { items: Playlist[] }) {
   const tr = useText()
@@ -42,10 +64,15 @@ function Playlists({ items }: { items: Playlist[] }) {
   return (
     <div className="grid">
       {items.map((p, i) => (
-        <a className="tile" key={p.id} href={playlistLink(p)}>
-          <Cover src={p.cover} eager={i < 4} />
+        <a
+          className="tile"
+          key={`${p.source ?? 'qq'}:${p.id}`}
+          href={playlistLink(p)}
+          aria-label={tr(`${p.name}，${sources[p.source ?? 'qq']}`)}
+        >
+          <Cover src={p.cover} eager={i < 4} mark={p.source ?? 'qq'} />
           <b>{tr(p.name)}</b>
-          <small>{tr(p.owner) || (p.count != null ? `${p.count} 首歌曲` : '')}</small>
+          <small>{p.count != null ? tr(`${p.count} 首歌曲${p.owner ? `，${p.owner}` : ''}`) : tr(p.owner)}</small>
         </a>
       ))}
     </div>
@@ -102,18 +129,12 @@ export function Today({ home = false }: { home?: boolean }) {
   const tr = useText()
   const list = useInfiniteQuery({
     queryKey: ['today'],
-    queryFn: recommended,
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
-      if (pages.length === 1) return last.next
-      const previous = new Set(pages.slice(0, -1).flatMap((p) => p.items.map((item) => item.id)))
-      return last.items.some((item) => !previous.has(item.id)) ? last.next : undefined
-    },
+    queryFn: ({ pageParam, signal }) => recommended({ pageParam, signal }),
+    initialPageParam: { qq: 0, netease: 1 } as Cursor,
+    getNextPageParam: (last, pages) => nextCursor(last.next, pages),
   })
-  const items = useMemo(
-    () => [...new Map(list.data?.pages.flatMap((p) => p.items.map((item) => [item.id, item] as const))).values()],
-    [list.data],
-  )
+  const items = useMemo(() => list.data && uniqueItems(list.data.pages), [list.data])
+  const warning = list.data?.pages.find((page) => page.warning)?.warning
   return (
     <>
       {home && (
@@ -130,17 +151,27 @@ export function Today({ home = false }: { home?: boolean }) {
         </>
       )}
       <div className="line">
-        <h2>
-          <a href="#today">
-            {tr('今日歌單')} {home && <ChevronRight size={20} />}
-          </a>
-        </h2>
-        <button title={tr('更新歌單')} disabled={list.isFetching} onClick={() => list.refetch()}>
+        {home ? (
+          <h2>
+            <a href="#today">
+              {tr('今日歌單')} <ChevronRight size={20} />
+            </a>
+          </h2>
+        ) : (
+          <h1>{tr('今日歌單')}</h1>
+        )}
+        <button
+          aria-label={tr('更新歌單')}
+          title={tr('更新歌單')}
+          disabled={list.isFetching}
+          onClick={() => list.refetch()}
+        >
           <RefreshCw size={18} />
         </button>
       </div>
-      {list.data && <Playlists items={items} />}
-      {list.hasNextPage && (
+      {warning && <Feedback partial error={warning} retry={list.refetch} />}
+      {items && (!warning || items.length > 0) && <Playlists items={items} />}
+      {list.hasNextPage && !list.isFetchNextPageError && (
         <button className="more" disabled={list.isFetching} onClick={() => list.fetchNextPage()}>
           {tr('載入更多歌單')}
         </button>
@@ -152,26 +183,41 @@ export function Today({ home = false }: { home?: boolean }) {
           ))}
         </div>
       )}
-      {list.error && <Feedback error={list.error} retry={list.refetch} />}
+      {list.error && (
+        <Feedback error={list.error} retry={list.isFetchNextPageError ? list.fetchNextPage : list.refetch} />
+      )}
     </>
   )
 }
-export function Radio({ group }: { group: Group }) {
+export function Radio({ group, source }: { group: Group; source?: Source }) {
   const tr = useText()
+  const scope: Source | 'all' = source ?? 'all'
   const q = useInfiniteQuery({
-    queryKey: ['radio', group],
-    initialPageParam: 1,
-    queryFn: ({ pageParam, signal }) => station(group, pageParam, signal),
-    getNextPageParam: (last, _, n) => (last.more ? n + 1 : undefined),
+    queryKey: ['radio', group, scope],
+    initialPageParam: { page: 1, scope },
+    queryFn: async ({ pageParam, signal }) => {
+      const { tracks, ...result } = await station(group, pageParam.page, signal, pageParam.scope)
+      return { ...result, items: tracks }
+    },
+    getNextPageParam: (last, _, current) => (last.more ? { page: current.page + 1, scope: last.nextScope } : undefined),
   })
-  const tracks = useMemo(() => q.data?.pages.flatMap((p) => p.tracks), [q.data])
-  const source = q.hasNextPage && q.data ? { group, page: q.data.pages.length + 1 } : undefined
+  const tracks = useMemo(() => q.data && uniqueItems(q.data.pages), [q.data])
+  const warning = q.data?.pages.find((page) => page.warning)?.warning
+  const continuation =
+    q.hasNextPage && q.data
+      ? { group, page: q.data.pages.length + 1, scope: q.data.pages.at(-1)?.nextScope }
+      : undefined
+  const stationLink = (value?: Source) => `#${group}${value ? `?source=${value}` : ''}`
   return (
     <>
       <h1>{tr(stations[group])}</h1>
-      {tracks && <TrackSection tracks={tracks} source={source} />}
-      {(q.isPending || q.error) && <Feedback error={q.error} retry={q.refetch} />}
-      {q.hasNextPage && (
+      <SourceFilters source={source} href={stationLink} />
+      {warning && <Feedback partial error={warning} retry={q.refetch} />}
+      {tracks && (!warning || tracks.length > 0) && <TrackSection tracks={tracks} source={continuation} />}
+      {(q.isPending || q.error) && (
+        <Feedback error={q.error} retry={q.isFetchNextPageError ? q.fetchNextPage : q.refetch} />
+      )}
+      {q.hasNextPage && !q.isFetchNextPageError && (
         <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>
           {tr('載入更多歌曲')}
         </button>
@@ -179,81 +225,252 @@ export function Radio({ group }: { group: Group }) {
     </>
   )
 }
-export function useLists() {
-  const account = useAccount()
-  return useQuery({ queryKey: ['library'], queryFn: library, enabled: !!account.data })
-}
-export function Library({ liked }: { liked: boolean }) {
+function LocalLikes() {
   const tr = useText()
-  const account = useAccount()
-  const likes = useLibraryLikes()
-  const lists = useLists()
-  const q = liked ? likes : lists
+  const items = useLocalLikes((s) => s.items)
   return (
     <>
-      <h1>{tr(liked ? '我喜歡' : '我的歌單')}</h1>
-      {!account.data ? (
-        <LoginButton />
-      ) : !q.data ? (
-        <Feedback error={q.error} retry={q.refetch} />
-      ) : liked ? (
-        <TrackSection tracks={likes.data!} />
+      <h1>{tr('我喜歡')}</h1>
+      <p>{tr('只儲存在這台裝置，不會同步到平台的紅心歌單。')}</p>
+      {items.length ? (
+        <TrackSection tracks={items} />
       ) : (
-        <Playlists items={lists.data!} />
+        <p className="feedback">{tr('按歌曲的紅心，選擇「資料庫（我喜歡）」來收藏歌曲。')}</p>
       )}
     </>
   )
 }
-export function SearchPage({ keyword, category }: { keyword: string; category: Category }) {
+function HeartTile({ source }: { source: Source }) {
   const tr = useText()
+  const account = useAccount(source)
+  const likes = useLikes(source)
+  const name = account.data?.nickname || account.data?.nick || ''
+  return (
+    <a className="tile heart-tile" href={`#hearts?source=${source}`}>
+      <Cover src={account.data?.avatarUrl ?? ''} mark={source} />
+      <b>{tr(heartPlaylistName(name, source))}</b>
+      <small>{likes.data ? `${likes.data.length} 首歌曲` : tr('紅心歌單')}</small>
+    </a>
+  )
+}
+function MyPlaylists() {
+  const tr = useText()
+  const qqAccount = useAccount('qq')
+  const neteaseAccount = useAccount('netease')
+  const qq = usePlaylists('qq')
+  const netease = usePlaylists('netease')
+  const [sort, setSort] = useState<'default' | 'name' | 'count'>('default')
+  const qqLists = qqAccount.data ? qq.data : undefined
+  const neteaseLists = neteaseAccount.data ? netease.data : undefined
+  const sorted = useMemo(() => {
+    const items = uniqueItems([{ items: qqLists ?? [] }, { items: neteaseLists ?? [] }])
+    if (sort === 'name') {
+      const collator = new Intl.Collator('zh-Hant', { numeric: true })
+      items.sort((a, b) => collator.compare(tr(a.name), tr(b.name)))
+    }
+    if (sort === 'count') items.sort((a, b) => (b.count ?? -1) - (a.count ?? -1))
+    return items
+  }, [qqLists, neteaseLists, sort, tr])
+  const loading = (qqAccount.data && qq.isPending) || (neteaseAccount.data && netease.isPending)
+  return (
+    <>
+      <h1>{tr('我的歌單')}</h1>
+      {(!qqAccount.data || !neteaseAccount.data) && (
+        <div className="login-options">
+          {!qqAccount.data && <LoginButton source="qq" />}
+          {!neteaseAccount.data && <LoginButton source="netease" />}
+        </div>
+      )}
+      {(qqAccount.data || neteaseAccount.data) && (
+        <div className="grid heart-grid">
+          {qqAccount.data && <HeartTile source="qq" />}
+          {neteaseAccount.data && <HeartTile source="netease" />}
+        </div>
+      )}
+      {sorted.length > 1 && (
+        <div className="filters" role="group" aria-label={tr('歌單排序')}>
+          {(
+            [
+              ['default', '平台順序'],
+              ['name', '名稱'],
+              ['count', '歌曲數'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              className={sort === key ? 'active' : ''}
+              aria-pressed={sort === key}
+              onClick={() => setSort(key)}
+            >
+              {tr(label)}
+            </button>
+          ))}
+        </div>
+      )}
+      {qqAccount.data && qq.error && <Feedback error={qq.error} retry={qq.refetch} />}
+      {neteaseAccount.data && netease.error && <Feedback error={netease.error} retry={netease.refetch} />}
+      {(sorted.length > 0 ||
+        (!loading &&
+          !qqAccount.isPending &&
+          !neteaseAccount.isPending &&
+          !qq.error &&
+          !netease.error &&
+          (qqLists || neteaseLists))) && <Playlists items={sorted} />}
+      {loading && <Feedback error={null} />}
+    </>
+  )
+}
+export function Library({ liked }: { liked: boolean }) {
+  return liked ? <LocalLikes /> : <MyPlaylists />
+}
+export function HeartPlaylist({ source }: { source: Source }) {
+  const tr = useText()
+  const account = useAccount(source)
+  const likes = useLikes(source)
+  const name = account.data?.nickname || account.data?.nick || ''
+  return (
+    <>
+      <h1>{tr(heartPlaylistName(name, source))}</h1>
+      {!account.data ? (
+        <div className="login-options">
+          <LoginButton source={source} />
+        </div>
+      ) : !likes.data ? (
+        <Feedback error={likes.error} retry={likes.refetch} />
+      ) : (
+        <>
+          {likes.error && <Feedback error={likes.error} retry={likes.refetch} />}
+          <TrackSection tracks={likes.data} />
+        </>
+      )}
+    </>
+  )
+}
+function searchLink(keyword: string, type: string, source?: Source) {
+  const params = new URLSearchParams({ keyword, type })
+  if (source) params.set('source', source)
+  return '#search?' + params
+}
+
+export function SearchPage({
+  keyword: rawKeyword,
+  category,
+  source,
+}: {
+  keyword: string
+  category: Category
+  source?: Source
+}) {
+  const tr = useText()
+  const keyword = rawKeyword.trim()
+  const history = useSearchHistory()
+  const scope = source ?? 'all'
+  useEffect(() => {
+    if (keyword) useSearchHistory.getState().add(keyword, category, source)
+  }, [keyword, category, source])
   const q = useInfiniteQuery({
-    queryKey: ['search', keyword, category],
-    initialPageParam: { page: 1 },
+    queryKey: ['search', keyword, category, scope],
+    initialPageParam: { qq: 1, netease: 1 } as Cursor,
     enabled: !!keyword,
-    queryFn: ({ pageParam, signal }) =>
-      api('/search', { keyword, type: category, ...pageParam, limit: 20 }, undefined, signal),
-    getNextPageParam: (last) =>
-      last.more ? { page: last.next as number, ...(last.source === 'lite' && { source: 'lite' }) } : undefined,
+    queryFn: ({ pageParam, signal }) => search(keyword, category, pageParam, 20, signal, scope),
+    getNextPageParam: (last, pages) => nextCursor(last.cursor, pages),
   })
-  const items = useMemo(() => q.data?.pages.flatMap((p) => p.items) || [], [q.data])
-  const results = useMemo(() => (category === 'song' ? songs(items) : []), [category, items])
+  const items = useMemo(() => (q.data ? uniqueItems(q.data.pages) : []), [q.data])
+  const warning = q.data?.pages.find((page) => page.warning)?.warning
+  const end = useRef<HTMLDivElement>(null)
+  const { fetchNextPage } = q
+  const autoLoad = q.hasNextPage && !q.isFetching && !q.error
+  useEffect(() => {
+    const target = end.current
+    const root = target?.closest('main')
+    if (!autoLoad || !target || !root) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage({ cancelRefetch: false })
+      },
+      { root, rootMargin: '320px 0px' },
+    )
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [autoLoad, fetchNextPage, keyword, category, scope, items.length])
   return (
     <>
       <h1>{tr(keyword ? `「${keyword}」的搜尋結果` : '搜尋')}</h1>
-      <div className="filters">
+      <SourceFilters source={source} href={(value) => searchLink(keyword, category, value)} />
+      <div className="filters" role="group" aria-label={tr('搜尋類別')}>
         {Object.entries(categories).map(([type, title]) => (
           <a
             key={type}
             className={type === category ? 'active' : ''}
-            href={`#search?${new URLSearchParams({ keyword, type })}`}
+            aria-current={type === category ? 'true' : undefined}
+            href={searchLink(keyword, type, source)}
           >
             {tr(title)}
           </a>
         ))}
       </div>
       {!keyword ? (
-        <p>{tr('輸入歌曲、專輯、歌手或歌單名稱。')}</p>
+        <>
+          {history.items.length > 0 && (
+            <section className="search-history" aria-labelledby="search-history-title">
+              <h2 id="search-history-title">{tr('最近搜尋')}</h2>
+              <div className="search-history-list">
+                {history.items.map((item) => {
+                  const platform = source ?? item.source
+                  const label = tr(
+                    `${item.keyword}，${categories[item.type]}，${platform ? sources[platform] : '聚合'}`,
+                  )
+                  return (
+                    <span className="search-history-item" key={item.keyword}>
+                      <a href={searchLink(item.keyword, item.type, platform)} title={label} aria-label={label}>
+                        {platform && <PlatformMark source={platform} size={14} />}
+                        {item.keyword}
+                      </a>
+                      <button
+                        aria-label={tr(`移除搜尋紀錄「${item.keyword}」`)}
+                        onClick={() => history.remove(item.keyword)}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )
+                })}
+              </div>
+              <button className="search-history-clear" onClick={history.clear}>
+                {tr('清除搜尋紀錄')}
+              </button>
+            </section>
+          )}
+          <p>{tr('輸入歌曲、專輯、歌手或歌單名稱。')}</p>
+        </>
       ) : (
         <>
+          {warning && <Feedback partial error={warning} retry={q.refetch} />}
           {q.data &&
+            !(warning && !items.length) &&
             (!items.length ? (
-              <p>{tr(`找不到符合的${categories[category]}，請換個關鍵字。`)}</p>
+              <p className="feedback" role="status">
+                {tr(`找不到符合的${categories[category]}，請換個關鍵字。`)}
+              </p>
             ) : category === 'song' ? (
-              <TrackSection tracks={results} />
+              <TrackSection tracks={items as Song[]} />
             ) : category === 'playlist' ? (
-              <Playlists items={items.map((p) => playlist(p))} />
+              <Playlists items={items as Playlist[]} />
             ) : (
               <div className="grid">
-                {items.map((raw) => {
+                {(items as Album[]).map((item) => {
                   const artist = category === 'singer'
-                  const item = artist ? { ...singer(raw), artist: '', cover: '' } : album(raw)
                   return (
                     <a
-                      key={item.mid}
+                      key={`${item.source ?? 'qq'}:${item.mid}`}
                       className={'tile' + (artist ? ' round' : '')}
-                      href={link(artist ? 'artist' : 'album', item.mid, item.name)}
+                      aria-label={tr(`${item.name}，${sources[item.source ?? 'qq']}`)}
+                      href={link(artist ? 'artist' : 'album', item.mid, item.name, '', item.source)}
                     >
-                      <Cover src={item.cover || art(item.mid, artist)} />
+                      <Cover
+                        src={item.cover || (item.source === 'netease' ? '' : art(item.mid, artist))}
+                        mark={item.source ?? 'qq'}
+                      />
                       <b>{tr(item.name)}</b>
                       {!artist && <small>{tr(item.artist)}</small>}
                     </a>
@@ -265,18 +482,28 @@ export function SearchPage({ keyword, category }: { keyword: string; category: C
             <Feedback error={q.error} retry={q.isFetchNextPageError ? q.fetchNextPage : q.refetch} />
           )}
           {q.hasNextPage && !q.isFetchNextPageError && (
-            <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>
-              {tr('載入更多')}
+            <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage({ cancelRefetch: false })}>
+              {tr(q.isFetchingNextPage ? '載入中…' : '載入更多')}
             </button>
           )}
+          <div ref={end} className="scroll-end" aria-hidden="true" />
         </>
       )}
     </>
   )
 }
-export function SearchBar({ keyword, category }: { keyword: string; category: string }) {
+export function SearchBar({
+  keyword,
+  category: rawCategory,
+  source,
+}: {
+  keyword: string
+  category: string
+  source?: Source
+}) {
   const tr = useText()
   const client = useQueryClient()
+  const category = Object.hasOwn(categories, rawCategory) ? rawCategory : 'song'
   const [query, setQuery] = useState(keyword)
   return (
     <form
@@ -284,17 +511,20 @@ export function SearchBar({ keyword, category }: { keyword: string; category: st
       onSubmit={(e) => {
         e.preventDefault()
         const value = query.trim()
-        if (!value) return
-        const target = '#search?' + new URLSearchParams({ keyword: value, type: category })
+        if (!value) {
+          location.hash = searchLink('', category, source)
+          return
+        }
+        const target = searchLink(value, category, source)
         if (target !== location.hash) location.hash = target
-        else void client.resetQueries({ queryKey: ['search', value, category], exact: true })
+        else void client.resetQueries({ queryKey: ['search', value, category, source ?? 'all'], exact: true })
       }}
     >
       <Search size={17} />
       <input
         type="search"
         aria-label={tr('搜尋')}
-        placeholder={tr('搜尋歌曲、歌手、專輯')}
+        placeholder={tr('搜尋歌曲、歌手、專輯或歌單')}
         value={query}
         maxLength={60}
         enterKeyHint="search"
@@ -320,62 +550,100 @@ function Description({ content }: { content: string }) {
     </div>
   )
 }
-export function RecordPage({ kind, id, name, cover }: { kind: string; id: string; name: string; cover: string }) {
+export function RecordPage({
+  kind,
+  id,
+  name,
+  cover,
+  source,
+}: {
+  kind: string
+  id: string
+  name: string
+  cover: string
+  source?: Source
+}) {
   const tr = useText()
-  const q = useQuery({ queryKey: [kind, id], queryFn: ({ signal }) => collection(kind, id, signal) })
+  const platform = source ?? 'qq'
+  const account = useAccount(platform)
+  const own = kind === 'own'
+  const owner = account.id
+  const q = useQuery({
+    queryKey: own ? [kind, platform, id, owner] : [kind, platform, id],
+    enabled: !own || !!account.data,
+    queryFn: ({ signal }) => collection(kind, id, signal, platform),
+  })
+  if (own && !account.data)
+    return (
+      <div className="login-options">
+        <LoginButton source={platform} />
+      </div>
+    )
   if (!q.data) return <Feedback error={q.error} retry={q.refetch} />
   const { tracks, desc } = q.data
   return (
     <>
       <header className="detail">
-        <Cover src={q.data.cover || cover || tracks[0]?.album.cover} eager />
+        <Cover src={q.data.cover || cover || tracks[0]?.album.cover} mark={platform} eager />
         <div>
-          <h1>{tr(q.data.name || name)}</h1>
+          <h1>{tr(q.data.name || name || (kind === 'album' ? '專輯' : '歌單'))}</h1>
           {kind === 'album' && tracks.length > 0 && <Artists list={tracks[0].artists} />}
           <Description content={desc} />
         </div>
       </header>
+      {q.error && <Feedback error={q.error} retry={q.refetch} />}
       <TrackSection tracks={tracks} album={kind === 'album'} />
     </>
   )
 }
-export function ArtistPage({ id, name }: { id: string; name: string }) {
+export function ArtistPage({ id, name, source }: { id: string; name: string; source?: Source }) {
   const tr = useText()
+  const platform = source ?? 'qq'
   const [showAlbums, setShowAlbums] = useState(false)
+  const first = platform === 'netease' ? 1 : 0
   const albums = useInfiniteQuery({
-    queryKey: ['artist-albums', id],
-    initialPageParam: 0,
+    queryKey: ['artist-albums', platform, id],
+    initialPageParam: first,
     enabled: showAlbums,
-    queryFn: ({ pageParam, signal }) => api('/catalog/artist-albums/' + id, { offset: pageParam }, undefined, signal),
-    getNextPageParam: (last) => (last.more ? (last.next as number) : undefined),
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await artistAlbums(id, pageParam, signal, platform)
+      const items = page.items.map((raw) => (platform === 'netease' ? neteaseAlbum(raw) : album(raw)))
+      return { items, next: page.more && items.length && page.next > pageParam ? page.next : undefined }
+    },
+    getNextPageParam: (last) => last.next,
   })
   const bio = useQuery({
-    queryKey: ['artist', id],
-    queryFn: async ({ signal }) => (await api('/singer/detail', { mid: id }, undefined, signal)).singer,
+    queryKey: ['artist', platform, id],
+    queryFn: ({ signal }) => artistDetail(id, signal, platform),
   })
   const q = useInfiniteQuery({
-    queryKey: ['artist-songs', id],
-    initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) =>
-      api('/singer/songs', { mid: id, offset: pageParam, limit: 30 }, undefined, signal),
-    getNextPageParam: (last) => (last.more ? (last.next as number) : undefined),
+    queryKey: ['artist-songs', platform, id],
+    initialPageParam: first,
+    enabled: !showAlbums,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await artistSongs(id, pageParam, signal, platform)
+      const items = (platform === 'netease' ? neteaseSongs : songs)(page.songs)
+      return { items, next: page.more && items.length && page.next > pageParam ? page.next : undefined }
+    },
+    getNextPageParam: (last) => last.next,
   })
   const info = bio.data
-  const tracks = useMemo(() => q.data && songs(q.data.pages.flatMap((p) => p.songs)), [q.data])
+  const tracks = useMemo(() => q.data && uniqueItems(q.data.pages), [q.data])
+  const records = useMemo(() => albums.data && uniqueItems(albums.data.pages), [albums.data])
   return (
     <>
       <header className="detail round">
-        <Cover src={art(id, true)} eager />
+        <Cover src={info?.cover || (platform === 'qq' ? art(id, true) : '')} eager />
         <div>
-          <h1>{tr(text(info?.name) || name)}</h1>
-          <small>{tr([info?.foreignName, info?.birthday].filter(Boolean).join(' / '))}</small>
-          <Description content={text(info?.desc || info?.wiki)} />
+          <h1>{tr(info?.name || name || '歌手')}</h1>
+          <small>{tr([sources[platform], info?.meta].filter(Boolean).join(' / '))}</small>
+          <Description content={info?.desc || ''} />
           {bio.error && <button onClick={() => bio.refetch()}>{tr('重新載入歌手介紹')}</button>}
         </div>
       </header>
       <div className="filters">
         <button className={showAlbums ? '' : 'active'} aria-pressed={!showAlbums} onClick={() => setShowAlbums(false)}>
-          歌曲
+          {tr('歌曲')}
         </button>
         <button className={showAlbums ? 'active' : ''} aria-pressed={showAlbums} onClick={() => setShowAlbums(true)}>
           {tr('專輯')}
@@ -383,23 +651,25 @@ export function ArtistPage({ id, name }: { id: string; name: string }) {
       </div>
       {showAlbums ? (
         <>
-          {!albums.data && <Feedback error={albums.error} retry={albums.refetch} />}
-          {albums.data && (
+          {(albums.error || albums.isPending) && (
+            <Feedback
+              error={albums.error}
+              retry={albums.isFetchNextPageError ? albums.fetchNextPage : albums.refetch}
+            />
+          )}
+          {records && records.length > 0 && (
             <div className="grid">
-              {albums.data.pages
-                .flatMap((p) => p.items)
-                .map(album)
-                .map((a) => (
-                  <a className="tile" key={a.mid} href={link('album', a.mid, a.name)}>
-                    <Cover src={a.cover} />
-                    <b>{tr(a.name)}</b>
-                    <small>{tr(a.artist || info?.name || name)}</small>
-                  </a>
-                ))}
+              {records.map((a) => (
+                <a className="tile" key={a.mid} href={link('album', a.mid, a.name, '', platform)}>
+                  <Cover src={a.cover} />
+                  <b>{tr(a.name)}</b>
+                  <small>{tr(a.artist || info?.name || name)}</small>
+                </a>
+              ))}
             </div>
           )}
-          {albums.data && !albums.data.pages[0].items.length && <p className="feedback">{tr('目前沒有專輯')}</p>}
-          {albums.hasNextPage && (
+          {records && !records.length && <p className="feedback">{tr('目前沒有專輯')}</p>}
+          {albums.hasNextPage && !albums.isFetchNextPageError && (
             <button className="more" disabled={albums.isFetching} onClick={() => albums.fetchNextPage()}>
               {tr('載入更多專輯')}
             </button>
@@ -408,8 +678,10 @@ export function ArtistPage({ id, name }: { id: string; name: string }) {
       ) : (
         <>
           {tracks && <TrackSection tracks={tracks} />}
-          {(q.error || q.isPending) && <Feedback error={q.error} retry={q.refetch} />}
-          {q.hasNextPage && (
+          {(q.error || q.isPending) && (
+            <Feedback error={q.error} retry={q.isFetchNextPageError ? q.fetchNextPage : q.refetch} />
+          )}
+          {q.hasNextPage && !q.isFetchNextPageError && (
             <button className="more" disabled={q.isFetching} onClick={() => q.fetchNextPage()}>
               {tr('載入更多歌曲')}
             </button>
@@ -419,11 +691,16 @@ export function ArtistPage({ id, name }: { id: string; name: string }) {
     </>
   )
 }
-export function SongPage({ id }: { id: string }) {
+export function SongPage({ id, source }: { id: string; source?: Source }) {
   const tr = useText()
-  const local = usePlayer((s) => s.files.find((t) => t.mid === id))
+  const platform = source ?? 'qq'
+  const local = usePlayer((s) => (id.startsWith('blob:') ? s.files.find((t) => t.mid === id) : undefined))
   const gone = !local && id.startsWith('blob:')
-  const q = useQuery({ queryKey: ['song', id], queryFn: () => trackInfo(id), enabled: !local && !gone })
+  const q = useQuery({
+    queryKey: ['song', platform, id],
+    queryFn: ({ signal }) => trackInfo(id, signal, platform),
+    enabled: !local && !gone,
+  })
   if (gone)
     return (
       <p>
@@ -438,7 +715,7 @@ export function SongPage({ id }: { id: string }) {
   return (
     <>
       <header className="detail">
-        <Cover src={t.album.cover} />
+        <Cover src={t.album.cover} mark={local ? undefined : platform} />
         <div>
           <h1>{tr(t.name)}</h1>
           <Artists list={t.artists} />

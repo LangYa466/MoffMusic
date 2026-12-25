@@ -1,10 +1,12 @@
 import { Check, Copy, Link2, MessageSquareText, RefreshCw, Users, X } from 'lucide-react'
-import { memo, useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type SubmitEvent } from 'react'
+import { useAccount } from './accounts'
 import { LoginRequired, time, type Song } from './catalog'
 import { Glyph } from './icons'
 import { useText } from './language'
 import {
   canShare,
+  canStartRoom,
   closeRoom,
   createRoom,
   inviteLink,
@@ -15,7 +17,7 @@ import {
   useRoom,
 } from './listen'
 import { skip, toggle, usePlayer } from './player'
-import { Cover, useAccount } from './shared'
+import { Cover } from './shared'
 import { Modal, Progress } from './transport'
 import './room.css'
 
@@ -25,7 +27,7 @@ function SongTitle({ track }: { track: Song }) {
   const artists = tr(track.artists.map((artist) => artist.name).join('、'))
   return (
     <>
-      <Cover src={track.album.cover} eager />
+      <Cover src={track.album.cover} eager mark={track.source ?? 'qq'} />
       <div className="room-title">
         <strong title={name}>{name}</strong>
         <small title={artists}>{artists || (track.duration ? time(track.duration) : tr('QQ 音樂'))}</small>
@@ -36,8 +38,10 @@ function SongTitle({ track }: { track: Song }) {
 
 function Lobby({ onLogin }: { onLogin: () => void }) {
   const tr = useText()
-  const account = useAccount()
+  const account = useAccount('qq')
   const track = usePlayer((s) => s.tracks[s.index])
+  const tracks = usePlayer((s) => s.tracks)
+  const mixed = useMemo(() => tracks.some((item) => item.source === 'netease' && !item.local), [tracks])
   const { pending, error, draft, needsLogin } = useRoom()
   const input = useRef<HTMLInputElement>(null)
   const login = needsLogin || account.error instanceof LoginRequired || (account.isSuccess && !account.data)
@@ -59,7 +63,7 @@ function Lobby({ onLogin }: { onLogin: () => void }) {
     <div className="room-lobby">
       {login ? (
         <p>{tr('登入 QQ 音樂後，就能建立或加入房間。')}</p>
-      ) : canShare(track) ? (
+      ) : canStartRoom(track) ? (
         <div className="room-track">
           <SongTitle track={track} />
           <button className="accent" disabled={busy} onClick={create}>
@@ -71,13 +75,26 @@ function Lobby({ onLogin }: { onLogin: () => void }) {
           <div className="room-title">
             <strong>{tr('建立房間')}</strong>
             <small>
-              {tr(track?.local ? '本機歌曲無法分享，請選一首 QQ 音樂的歌。' : '先選一首 QQ 音樂的歌，再邀朋友一起聽。')}
+              {tr(
+                track?.local
+                  ? '本機歌曲無法分享，請選一首 QQ 音樂或網易雲音樂的歌。'
+                  : '先選一首 QQ 音樂或網易雲音樂的歌，再邀朋友一起聽。',
+              )}
             </small>
           </div>
           <a className="room-pick" href="#search">
             {tr('去選歌')}
           </a>
         </div>
+      )}
+      {!login && canStartRoom(track) && mixed && (
+        <p className="room-hint">
+          {tr(
+            track.source === 'netease'
+              ? '建立房間時會先找這首歌的 QQ 音樂版本。其他網易雲歌曲只會加入已配對的版本。'
+              : '房間歌單只會加入 QQ 音樂歌曲和已配對的網易雲歌曲。',
+          )}
+        </p>
       )}
       <form onSubmit={submit} aria-busy={!!pending}>
         <label htmlFor="room-entry">{tr(login ? '已有邀請？可先貼在這裡' : '加入房間')}</label>
@@ -279,7 +296,7 @@ function RoomPlayback({ track }: { track: Song }) {
   const local = usePlayer((s) => s.tracks[s.index])
   const playing = usePlayer((s) => s.playing)
   const loading = usePlayer((s) => s.loading)
-  const matches = !local?.local && local?.id === track.id
+  const matches = canShare(local) && local.id === track.id
   const current = matches && local ? local : track
   return (
     <div className="room-playback">

@@ -252,7 +252,7 @@ async function testWordLyrics() {
     const settings = tab.locator('dialog.preferences')
     await stage.getByText('歌詞設定').click()
     const before = requests.length
-    await settings.getByRole('switch', { name: '僅使用 QQ 音樂原詞' }).check()
+    await settings.getByRole('switch', { name: '僅使用原平臺歌詞' }).check()
     await settings.getByRole('button', { name: '完成' }).click()
     await stage.locator('.amll').getByText('白雲').first().waitFor()
     assert.equal(await stage.getByTitle('搜尋歌詞').count(), 0)
@@ -355,7 +355,7 @@ try {
   await queueAction(0, '加入播放列表')
   await click('播放列表')
   await shot('dark-queue')
-  assert.deepEqual(await page.locator('.rail .track-name > a').allTextContents(), [
+  assert.deepEqual(await page.locator('.rail .track-title > a').allTextContents(), [
     'Night Sea',
     'Waves',
     'Waves',
@@ -467,7 +467,7 @@ try {
     await page.locator('.track').first().waitFor()
     await page.locator('.track').nth(12).scrollIntoViewIfNeeded()
     const before = await page.locator('main').evaluate((el) => el.scrollTop)
-    await page.locator('.track').nth(12).locator('.track-name > a').click()
+    await page.locator('.track').nth(12).locator('.track-title > a').click()
     await page.getByRole('heading', { name: '歌曲介紹' }).waitFor()
     await click('返回')
     await page.locator('.track').nth(12).waitFor()
@@ -479,7 +479,9 @@ try {
     await page.getByRole('searchbox', { name: '搜尋', exact: true }).fill('周杰倫')
     await page.getByRole('searchbox', { name: '搜尋', exact: true }).press('Enter')
     await searchResults('歌曲', '.track')
-    await page.locator('main .track').first().getByTitle('喜歡', { exact: true }).click()
+    await page.locator('main .track').first().getByTitle('收藏至歌單', { exact: true }).click()
+    await page.locator('.like-menu:popover-open').getByRole('button', { name: 'QQ 音樂', exact: true }).click()
+    await page.locator('.like-menu:popover-open').getByRole('button', { name: '登入 QQ 音樂' }).click()
     await page.getByRole('dialog', { name: '登入 QQ 音樂' }).waitFor()
     await click('關閉登入')
     const filter = page.getByRole('searchbox', { name: '篩選曲目' })
@@ -511,8 +513,8 @@ try {
     await searchResults('專輯', '.tile')
     await page.locator('.tile').first().click()
     await page.locator('.track').first().waitFor()
-    await page.locator('.thumb').first().click()
-    await page.locator('dialog img').waitFor({ timeout: 30000 })
+    await page.locator('aside').getByRole('button', { name: '登入 QQ 音樂' }).click()
+    await page.locator('dialog.login img').waitFor({ timeout: 30000 })
     assert.equal(await page.locator('dialog').evaluate((el) => getComputedStyle(el).backgroundColor), dark)
     await page.waitForResponse((r) => r.url().includes('/api/login/qr/check') && r.status() === 200)
     await click('關閉登入')
@@ -527,12 +529,13 @@ try {
       await page.locator('.track').first().waitFor()
     }
     for (const kind of ['daily', 'guess', 'radar', 'library', 'likes']) {
-      await nav(kind)
+      await nav(['daily', 'guess', 'radar'].includes(kind) ? `${kind}?source=qq` : kind)
       const name = { daily: '每日推薦', guess: '猜你喜歡', radar: '專屬雷達', likes: '我喜歡', library: '我的歌單' }[
         kind
       ]
       await page.getByRole('heading', { name, exact: true }).waitFor()
       if (kind === 'radar') await page.locator('.track').first().waitFor()
+      else if (kind === 'likes') await page.getByText(/只儲存在這臺裝置/).waitFor()
       else await page.locator('main').getByRole('button', { name: '登入 QQ 音樂', exact: true }).waitFor()
     }
     assert.deepEqual(errors, [])

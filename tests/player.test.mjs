@@ -2,7 +2,59 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { moveAt, removeAt, step } from '../src/queue.ts'
 import { parseLyrics } from '../src/lyrics.ts'
-import { favoriteRequest, playlist, song, time } from '../src/catalog.ts'
+import {
+  favoriteRequest,
+  LoginRequired,
+  PlaybackUnavailable,
+  playlist,
+  song,
+  songKey,
+  stream,
+  time,
+} from '../src/catalog.ts'
+
+test('mixed queues keep matching IDs separate without duplicating legacy QQ tracks', () => {
+  const qq = song({ id: 7, mid: '42' })
+  const netease = { id: 42, mid: '42', source: 'netease' }
+  assert.equal(songKey(qq), songKey({ ...qq, source: 'qq' }))
+  assert.notEqual(songKey(qq), songKey(netease))
+  assert.throws(() => favoriteRequest({ ...netease, id: 7 }, true), /識別碼/)
+})
+
+test('playback distinguishes full streams, previews and provider-specific login errors', async (t) => {
+  globalThis.location = { origin: 'http://localhost:5173' }
+  t.after(() => {
+    delete globalThis.location
+  })
+  const signal = new AbortController().signal
+  const qq = song({ id: 7, mid: '42', mediaMid: 'file' })
+  const netease = { id: 42, mid: '42', source: 'netease' }
+  const calls = []
+  const full = { url: '/full' }
+  const trial = { url: '/trial', preview: true, durationMs: 30000 }
+  const responses = [full, { url: trial.url, source: { quality: 'preview', trial } }, full]
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(url.pathname)
+    if (url.pathname === '/api/netease/url') {
+      assert.equal(url.searchParams.get('id'), '42')
+      return calls.length === 4 ? Response.json(trial) : new Response(null, { status: 401 })
+    }
+    assert.equal(url.pathname, '/api/getMusicPlay/42')
+    assert.equal(url.searchParams.get('mediaId'), 'file')
+    assert.equal(url.searchParams.get('preview'), calls.length === 1 ? null : '1')
+    return Response.json({ data: { playUrl: { 42: responses.shift() } } })
+  })
+  assert.deepEqual(await stream({ local: { src: 'blob:local' } }, signal, 'best'), { url: 'blob:local' })
+  assert.deepEqual(await stream(qq, signal, 'best'), full)
+  assert.deepEqual(await stream(qq, signal, 'best', true), trial)
+  await assert.rejects(stream(qq, signal, 'best', true), PlaybackUnavailable)
+  assert.deepEqual(await stream(netease, signal, 'best'), trial)
+  await assert.rejects(
+    stream(netease, signal, 'best'),
+    (error) => error instanceof LoginRequired && error.source === 'netease',
+  )
+  assert.equal(calls.length, 5)
+})
 
 const q = { tracks: ['first', 'second', 'third'], index: 2, history: [], mode: '列表循環' }
 test('favorite and unfavorite use the catalog write code for search, playlist and legacy songs', () => {

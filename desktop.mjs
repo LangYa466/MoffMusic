@@ -66,6 +66,7 @@ async function launch() {
     port,
     key,
     accountStore: createAccountStore(directory, safeStorage),
+    neteaseStore: createAccountStore(directory, safeStorage, 'netease.enc'),
     onAccountChange: () => {
       if (window && !window.isDestroyed()) window.webContents.send('account:changed')
     },

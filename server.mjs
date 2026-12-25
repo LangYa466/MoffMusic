@@ -10,6 +10,7 @@ import express from 'express'
 import { createDesktopAccount } from './desktop-account.mjs'
 import { catalogPage, catalogSearch } from './catalog-requests.mjs'
 import { albumArtwork, amllLyrics, amllSearch } from './lyric-requests.mjs'
+import { createNetease } from './netease-requests.mjs'
 import {
   InvitationError,
   isInviteUrl,
@@ -101,6 +102,7 @@ const reads = new Set([
   '/getAlbumInfo',
   '/getLyric',
   '/login/status',
+  '/user/vip',
   '/login/qr/key',
   '/login/qr/create',
   '/login/qr/check',
@@ -123,6 +125,7 @@ const ltProtocol = (() => {
   const require = createRequire(import.meta.url)
   const base = require.resolve('@yakult-green-tea/qq-music-api/serverless').replace(/index\.js$/, '')
   return {
+    anonymousMusicPlay: require(`${base}../routes/operations/getMusicPlay.js`).getMusicPlay,
     musicu: require(`${base}../services/auth/musicuProtocol.js`),
     authHttp: require(`${base}../transport/fetchAuthHttpClient.js`),
     createResolver: require(`${base}sealedResolver.js`).createSealedSessionResolver,
@@ -265,6 +268,45 @@ let desktopAccount
 let resolver
 let qrAttempt
 let accountGeneration = 0
+let netease
+const neteaseRoute = (name) => (req, res) => netease(req, res, name)
+
+function neteaseClients(desktop, store) {
+  function client() {
+    const owner = {}
+    return createNetease({
+      store,
+      onAccountChange: () => clearAudio(owner),
+      relay(link) {
+        const url = audioUrl(link, 'netease')
+        if (!url) throw new Error('Invalid NetEase media URL')
+        return relayAudio(url, 'netease', owner)
+      },
+    })
+  }
+  const shared = client()
+  if (desktop) return (req, res, name) => shared[name](req, res)
+
+  // The local web server can serve multiple browser profiles. Only QR creation starts a login.
+  const profiles = new Map()
+  const cookie = { httpOnly: true, sameSite: 'strict', path: '/api/netease' }
+  return (req, res, name) => {
+    let id = /(?:^|;\s*)moff_cloud=([^;]+)/.exec(req.headers.cookie || '')?.[1]
+    let current = profiles.get(id)
+    if (name === 'qrCreate' && !current) {
+      if (profiles.size >= 32) profiles.delete(profiles.keys().next().value)
+      id = randomUUID()
+      current = client()
+      profiles.set(id, current)
+      res.cookie('moff_cloud', id, cookie)
+    }
+    if (name === 'logout') {
+      profiles.delete(id)
+      res.clearCookie('moff_cloud', cookie)
+    }
+    return (current ?? shared)[name](req, res)
+  }
+}
 app.use((req, res, next) => {
   const port = req.socket.localPort
   if (![`localhost:${port}`, `127.0.0.1:${port}`].includes(req.headers.host)) return res.sendStatus(403)
@@ -283,28 +325,66 @@ app.get('/artwork/:mid', albumArtwork)
 
 const defaultStreamHost = 'dl.stream.qqmusic.qq.com'
 const preferredStreamHost = 'sjy6.stream.qqmusic.qq.com'
+const audioHosts = { qq: /\.(qq\.com|gtimg\.cn|qqmusic\.com)$/, netease: /\.music\.126\.net$/ }
 
-function playbackUrl(entry, quality) {
-  const delivered = entry.source?.quality
-  if (entry.source?.kind === 'unknown' || entry.preview || delivered === 'preview') return null
-  const expected = quality === 'best' ? entry.quality : quality
-  if (expected && delivered && delivered !== expected) return null
-  if (typeof entry.url !== 'string') return null
-  const url = URL.parse(entry.url.replace(/^http:/, 'https:').replace(/^\/\//, 'https://'))
+function audioUrl(value, platform) {
+  if (typeof value !== 'string') return null
+  const url = URL.parse(value.replace(/^http:/, 'https:').replace(/^\/\//, 'https://'))
   if (
     !url ||
     url.protocol !== 'https:' ||
     url.port ||
     url.username ||
     url.password ||
-    !/\.(qq\.com|gtimg\.cn|qqmusic\.com)$/.test(url.hostname)
+    !audioHosts[platform].test(url.hostname)
   )
     return null
   return url
 }
 
+function playbackUrl(entry, quality) {
+  const delivered = entry.source?.quality
+  if (entry.source?.kind === 'unknown' || entry.preview || delivered === 'preview') return null
+  const expected = quality === 'best' ? entry.quality : quality
+  if (expected && delivered && delivered !== expected) return null
+  return audioUrl(entry.url, 'qq')
+}
+
+function previewUrl(entry) {
+  if (entry.source?.kind === 'unknown') return null
+  if (!entry.preview && entry.source?.quality !== 'preview') return null
+  return audioUrl(entry.url, 'qq')
+}
+
+// The SDK's serverless entry requires login even for public previews.
+function anonymousPreview(mid, url) {
+  return ltProtocol.anonymousMusicPlay({
+    params: { songmid: mid },
+    queryRaw: (key) => (key === 'preview' ? '1' : (url.searchParams.get(key) ?? undefined)),
+    runtime: 'node',
+  })
+}
+
+function clearAudio(owner) {
+  for (const [key, source] of audioSources) {
+    if (source.owner === owner) audioSources.delete(key)
+  }
+}
+
+function relayAudio(url, platform, owner = platform) {
+  const id = randomUUID()
+  for (const [key, source] of audioSources) {
+    if (source.expires <= Date.now() || audioSources.size >= 12) audioSources.delete(key)
+  }
+  audioSources.set(id, { url, platform, owner, expires: Date.now() + 2 * 60 * 60 * 1000 })
+  return `/audio/${id}`
+}
+
 async function fetchAudio(source, range, signal) {
-  const headers = { Referer: 'https://y.qq.com/', 'Accept-Encoding': 'identity' }
+  const headers = {
+    Referer: source.platform === 'netease' ? 'https://music.163.com/' : 'https://y.qq.com/',
+    'Accept-Encoding': 'identity',
+  }
   if (range) headers.Range = range
   let url = source.url
   for (let attempt = 0; ; attempt++) {
@@ -342,7 +422,7 @@ async function fetchAudio(source, range, signal) {
   }
 }
 
-// The Web Audio API mutes cross-origin media without CORS. Only relay URLs returned by QQ.
+// Web Audio mutes cross-origin media without CORS. Only relay provider-issued URLs.
 app.get('/audio/:id', async (req, res) => {
   res.set({ 'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin' })
   if (req.get('Sec-Fetch-Site') !== 'same-origin') return res.sendStatus(403)
@@ -384,6 +464,23 @@ app.use('/api', express.json({ limit: '128kb' }), (req, res, next) => {
 app.get('/api/catalog/:kind/:id', catalogPage)
 app.get('/api/lyrics/amll', amllLyrics)
 app.get('/api/lyrics/search', amllSearch)
+app.get('/api/netease/search', neteaseRoute('search'))
+app.get('/api/netease/collection', neteaseRoute('collection'))
+app.get('/api/netease/artist-albums', neteaseRoute('artistAlbums'))
+app.get('/api/netease/artist-songs', neteaseRoute('artistSongs'))
+app.get('/api/netease/track', neteaseRoute('track'))
+app.get('/api/netease/url', neteaseRoute('url'))
+app.get('/api/netease/lyric', neteaseRoute('lyric'))
+app.get('/api/netease/status', neteaseRoute('status'))
+app.get('/api/netease/library', neteaseRoute('library'))
+app.get('/api/netease/likes', neteaseRoute('likes'))
+app.get('/api/netease/recommend', neteaseRoute('recommend'))
+app.get('/api/netease/station', neteaseRoute('station'))
+app.post('/api/netease/login/qr', neteaseRoute('qrCreate'))
+app.get('/api/netease/login/qr', neteaseRoute('qrCheck'))
+app.post('/api/netease/logout', neteaseRoute('logout'))
+app.post('/api/netease/like', neteaseRoute('like'))
+app.post('/api/netease/playlist/tracks', neteaseRoute('playlistTracks'))
 app.post('/api/listen/resolve', resolveListenLink)
 app.use('/api', async (req, res, next) => {
   if (!desktopAccount) return next()
@@ -394,7 +491,7 @@ app.use('/api', async (req, res, next) => {
   if (req.path === '/logout' && req.method === 'GET') {
     qrAttempt = undefined
     accountGeneration++
-    audioSources.clear()
+    clearAudio('qq')
     if (legacy && !restored) res.clearCookie('qqmusic_session', { path: '/api' })
     await desktopAccount.signOut()
     return res.json({ code: 200 })
@@ -429,8 +526,12 @@ function setSessionCookie(res, token, expiresAt) {
   res.cookie('qqmusic_session', token, { httpOnly: true, sameSite: 'lax', path: '/api', expires: new Date(expiresAt) })
 }
 app.use('/api', async (req, res) => {
-  const write = req.method === 'POST' && ['/user/song/like', '/login/refresh'].includes(req.path)
+  const write =
+    req.method === 'POST' && ['/user/song/like', '/user/playlist/tracks', '/login/refresh'].includes(req.path)
   if (!write && !(req.method === 'GET' && (reads.has(req.path) || detail.test(req.path)))) return res.sendStatus(404)
+  if (req.path === '/user/playlist/tracks' && (req.body?.op !== 'add' || req.body?.songs?.length !== 1)) {
+    return res.status(400).json({ code: 400, message: '請選擇一首歌曲加入歌單。' })
+  }
   const url = new URL(`http://127.0.0.1${req.url}`)
   url.searchParams.delete('cookie')
   const generation = accountGeneration
@@ -472,29 +573,31 @@ app.use('/api', async (req, res) => {
       setSessionCookie(res, token, session.expiresAt)
     }
     accountGeneration++
-    audioSources.clear()
+    clearAudio('qq')
     return res.json({ code: 803 })
   }
   if (req.path === '/logout') {
     accountGeneration++
     res.clearCookie('qqmusic_session', { path: '/api' })
-    audioSources.clear()
+    clearAudio('qq')
   }
   if (response.status === 401) await desktopAccount?.check(req.accountAccess)
   if (desktopAccount && req.accountAccess && generation !== accountGeneration)
     return res.status(409).json({ code: 409 })
-  if (req.path.startsWith('/getMusicPlay/') && response.ok) {
-    const mid = req.path.split('/').at(-1)
-    const entry = result.data?.playUrl?.[mid]
+  const mid = req.path.startsWith('/getMusicPlay/') ? req.path.split('/').at(-1) : ''
+  const preview = ['1', 'true'].includes(url.searchParams.get('preview') ?? '')
+  let status = response.status
+  let body = result
+  if (mid && preview && status === 401) {
+    const anonymous = await anonymousPreview(mid, url).catch(() => null)
+    if (anonymous) ({ status, body } = anonymous)
+  }
+  if (mid && status === 200) {
+    const entry = body.data?.playUrl?.[mid]
     if (entry?.url) {
-      const streamUrl = playbackUrl(entry, url.searchParams.get('quality') || '128')
+      const streamUrl = preview ? previewUrl(entry) : playbackUrl(entry, url.searchParams.get('quality') || '128')
       if (!streamUrl) return res.sendStatus(502)
-      const id = randomUUID()
-      for (const [key, source] of audioSources) {
-        if (source.expires <= Date.now() || audioSources.size >= 12) audioSources.delete(key)
-      }
-      audioSources.set(id, { url: streamUrl, expires: Date.now() + 2 * 60 * 60 * 1000 })
-      entry.url = `/audio/${id}`
+      entry.url = relayAudio(streamUrl, 'qq')
     }
   }
   if (req.path === '/login/refresh') {
@@ -504,7 +607,7 @@ app.use('/api', async (req, res) => {
     }
     return res.status(response.status).json({ code: result.code })
   }
-  res.status(response.status).json(result)
+  res.status(status).json(body)
 })
 app.use('/api', (error, req, res, next) => {
   if (res.headersSent) return next(error)
@@ -512,8 +615,8 @@ app.use('/api', (error, req, res, next) => {
   if (error?.type === 'entity.parse.failed') return res.status(400).json({ code: 400, message: '請求格式不正確。' })
   res.status(502).json({ code: 502, message: '伺服器內部錯誤，請稍後重試。' })
 })
-export async function startServer({ directory, port, key, dev = false, accountStore, onAccountChange }) {
-  if (accountStore && !key) throw new Error('Desktop authentication required for the account store')
+export async function startServer({ directory, port, key, dev = false, accountStore, neteaseStore, onAccountChange }) {
+  if ((accountStore || neteaseStore) && !key) throw new Error('Desktop authentication required for the account store')
   desktopKey = key
   const secrets = {
     current: process.env.QQ_SESSION_SECRET || localKey(directory),
@@ -530,11 +633,12 @@ export async function startServer({ directory, port, key, dev = false, accountSt
       changed: (signedOut) => {
         if (signedOut) {
           accountGeneration++
-          audioSources.clear()
+          clearAudio('qq')
         }
         onAccountChange?.()
       },
     })
+  netease = neteaseClients(!!key, neteaseStore)
   if (dev) {
     const { createServer } = await import('vite')
     const vite = await createServer({

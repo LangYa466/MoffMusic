@@ -84,7 +84,7 @@ const shapes = {
       <path stroke="none" fill="currentColor" d="M16 16V5l6-1.5V7l-4 .9v9.7c0 4.4-7 5.3-7 1 0-1.6 1.3-2.3 5-2.6Z" />
     </>
   ),
-  favorite: <path d="m12 2 3.1 6.5 7.1 1-5.2 5 .99 7.1L12 18.3l-6 3.3 1-7.1-5.2-5 7.1-1Z" />,
+  favorite: <path d="M12 21 3.8 13C-1.9 7.1 5.9-.6 11.4 5.3l.6.7.6-.7C18.1-.6 25.9 7.1 20.2 13Z" />,
   search: (
     <>
       <circle cx="10.3" cy="10.3" r="7.3" />
@@ -118,5 +118,18 @@ export function Glyph({ name, size = 20, filled = false }: { name: SymbolName; s
     >
       {shapes[name]}
     </svg>
+  )
+}
+
+export function PlatformMark({ source, size = 20 }: { source: 'qq' | 'netease'; size?: number }) {
+  return (
+    <img
+      aria-hidden="true"
+      src={source === 'qq' ? '/qq-music.svg' : '/netease-music.svg'}
+      alt=""
+      width={size}
+      height={size}
+      className="platform-mark"
+    />
   )
 }

@@ -1,10 +1,15 @@
 const service = 'https://api.amll.dev/v1/lyrics/'
 const mirrors = [
-  'https://api.amllhub.bikonoo.com/api/v1/lyrics/qq-lyrics/',
-  'https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/qq-lyrics/',
+  'https://api.amllhub.bikonoo.com/api/v1/lyrics/',
+  'https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/',
 ]
 const limit = 2 * 1024 * 1024
 const validMid = (mid) => typeof mid === 'string' && /^[a-zA-Z0-9]{1,64}$/.test(mid)
+const validNcm = (id) => typeof id === 'string' && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))
+const platforms = {
+  qq: { field: 'qqMusicId', folder: 'qq-lyrics', valid: validMid },
+  netease: { field: 'ncmMusicId', folder: 'ncm-lyrics', valid: validNcm },
+}
 
 // Public sources never receive session cookies or desktop headers.
 async function load(url, res, timeout) {
@@ -56,18 +61,20 @@ function strings(values) {
   return Array.isArray(values) ? values.filter((value) => typeof value === 'string' && value.trim()) : []
 }
 
-function qqIds(entry) {
-  return strings(entry?.qqMusicIds).filter(validMid)
+function recordingIds(entry, source) {
+  if (source === 'local') return [...recordingIds(entry, 'qq'), ...recordingIds(entry, 'netease')]
+  const { field, valid } = platforms[source]
+  return strings(entry?.[field + 's']).filter(valid)
 }
 
 function normalized(value) {
   return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
-function sameSong(entry, title, artist, isrc) {
+function sameSong(entry, source, title, artist, isrc) {
   const codes = strings(entry.isrcs)
   return (
-    qqIds(entry).length > 0 &&
+    recordingIds(entry, source).length > 0 &&
     (!isrc || !codes.length || codes.includes(isrc)) &&
     strings(entry.musicNames).some((name) => normalized(name) === normalized(title)) &&
     strings(entry.artistNames).some((name) => normalized(name) === normalized(artist))
@@ -75,30 +82,33 @@ function sameSong(entry, title, artist, isrc) {
 }
 
 export async function amllLyrics(req, res) {
-  const { mid, id, title, artist } = req.query
+  const { mid, id, title, artist, source = 'qq' } = req.query
+  if (typeof source !== 'string' || !(Object.hasOwn(platforms, source) || (source === 'local' && id !== undefined)))
+    return res.sendStatus(400)
   const isrc =
     typeof req.query.isrc === 'string' && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(req.query.isrc) ? req.query.isrc : undefined
   if (id !== undefined) {
     if (typeof id !== 'string' || !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id))) return res.sendStatus(400)
     const entry = await lookup('get', { id }, res)
     if (entry?.id !== Number(id) || !isTtml(entry.lyrics)) return res.sendStatus(entry === null ? 404 : 502)
-    if (!qqIds(entry).length) return res.sendStatus(404)
+    if (!recordingIds(entry, source).length) return res.sendStatus(404)
     return res.json({ ttml: entry.lyrics })
   }
-  if (!validMid(mid)) return res.sendStatus(400)
-  let entry = await lookup('get', { qqMusicId: mid }, res)
-  if (qqIds(entry).includes(mid) && isTtml(entry.lyrics)) return res.json({ ttml: entry.lyrics })
+  const { field, folder, valid } = platforms[source]
+  if (!valid(mid)) return res.sendStatus(400)
+  let entry = await lookup('get', { [field]: mid }, res)
+  if (recordingIds(entry, source).includes(mid) && isTtml(entry.lyrics)) return res.json({ ttml: entry.lyrics })
   if (entry !== null) {
     for (const base of mirrors) {
       if (res.destroyed) return
-      const raw = await load(`${base}${mid}.ttml`, res, 1500)
+      const raw = await load(`${base}${folder}/${mid}.ttml`, res, 1500)
       const ttml = raw?.toString()
       if (isTtml(ttml)) return res.json({ ttml })
     }
   }
   if (!res.destroyed && isrc) {
     entry = await lookup('get', { isrc }, res)
-    const ids = qqIds(entry)
+    const ids = recordingIds(entry, source)
     if (ids.length && strings(entry.isrcs).includes(isrc) && isTtml(entry.lyrics))
       return res.json({ ttml: entry.lyrics, verifyTiming: !ids.includes(mid) })
   }
@@ -112,15 +122,17 @@ export async function amllLyrics(req, res) {
   ) {
     const data = await lookup('search', { q: title, page: 1, pageSize: 20 }, res)
     const items = Array.isArray(data?.items)
-      ? data.items.filter((item) => Number.isSafeInteger(item?.id) && qqIds(item).length)
+      ? data.items.filter((item) => Number.isSafeInteger(item?.id) && recordingIds(item, source).length)
       : []
     const match =
-      items.find((item) => qqIds(item).includes(mid)) ?? items.find((item) => sameSong(item, title, artist, isrc))
+      items.find((item) => recordingIds(item, source).includes(mid)) ??
+      items.find((item) => sameSong(item, source, title, artist, isrc))
     if (match && !res.destroyed) {
       const candidate = await lookup('get', { id: match.id }, res)
       if (candidate?.id === match.id && isTtml(candidate.lyrics)) {
-        if (qqIds(candidate).includes(mid)) return res.json({ ttml: candidate.lyrics })
-        if (sameSong(candidate, title, artist, isrc)) return res.json({ ttml: candidate.lyrics, verifyTiming: true })
+        if (recordingIds(candidate, source).includes(mid)) return res.json({ ttml: candidate.lyrics })
+        if (sameSong(candidate, source, title, artist, isrc))
+          return res.json({ ttml: candidate.lyrics, verifyTiming: true })
       }
     }
   }
@@ -128,13 +140,15 @@ export async function amllLyrics(req, res) {
 }
 
 export async function amllSearch(req, res) {
-  const { q, page = '1' } = req.query
+  const { q, page = '1', source = 'qq' } = req.query
+  if (typeof source !== 'string' || !(source === 'local' || Object.hasOwn(platforms, source)))
+    return res.sendStatus(400)
   if (typeof q !== 'string' || !q.trim() || q.length > 128 || typeof page !== 'string' || !/^[1-9]\d{0,4}$/.test(page))
     return res.sendStatus(400)
   const data = await lookup('search', { q: q.trim(), page, pageSize: 20 }, res)
   if (!Array.isArray(data?.items)) return res.sendStatus(502)
   const items = data.items
-    .filter((item) => Number.isSafeInteger(item?.id) && item.id >= 0 && qqIds(item).length)
+    .filter((item) => Number.isSafeInteger(item?.id) && item.id >= 0 && recordingIds(item, source).length)
     .map((item) => ({
       id: item.id,
       title: strings(item.musicNames)[0] || '',

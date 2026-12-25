@@ -14,7 +14,8 @@ MoffMusic 自行撰寫的原始碼與文件依 [MIT](LICENSE) 授權，© 2026 L
 | Electron | [electron/electron](https://github.com/electron/electron) | MIT，Chromium 另有第三方聲明 |
 | MPRIS | [@jellybrick/mpris-service](https://www.npmjs.com/package/@jellybrick/mpris-service) | MIT |
 | Lucide | [lucide-icons/lucide](https://github.com/lucide-icons/lucide) | ISC，部分圖示採 MIT |
+| QR Code Generator | [qrcode-generator](https://www.npmjs.com/package/qrcode-generator) | MIT |
 
 [AMLL TTML 歌詞庫](https://github.com/amll-dev/amll-ttml-db) 的投稿者原創部分採 CC0 1.0，外來內容依原提供者授權。程式透過官方 API、AMLL Hub 或原始檔查詢，安裝包不附歌詞庫。
 
-其他相依套件的確切版本與來源見 `package-lock.json`。桌面安裝包的 `resources/licenses` 另附相依套件授權文字。歌曲、封面、歌詞與第三方商標屬其各自權利人，不在本專案授權範圍內。本專案與 Apple、騰訊及 QQ 音樂無隸屬或合作關係。
+其他相依套件的確切版本與來源見 `package-lock.json`。桌面安裝包的 `resources/licenses` 另附相依套件授權文字。歌曲、封面、歌詞與第三方商標屬其各自權利人，不在本專案授權範圍內。本專案與 Apple、騰訊、QQ 音樂及網易雲音樂無隸屬或合作關係。

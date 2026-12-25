@@ -2,7 +2,7 @@
   "name": "moffmusic",
   "productName": "MoffMusic",
   "desktopName": "moffmusic.desktop",
-  "description": "Music player for Linux, Windows and macOS with synchronized lyrics, local audio and QQ Music support",
+  "description": "Desktop music player with synced lyrics, local audio, QQ Music and NetEase Cloud Music",
   "main": "desktop.mjs",
   "author": "LangYa466 <langya466@gmail.com>",
   "license": "AGPL-3.0-only",
@@ -28,7 +28,7 @@
     "start": "node server.mjs",
     "build": "tsc --noEmit && vite build",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
-    "test:browser": "node tests/login.mjs && node tests/room.mjs && node tests/browser.mjs && node tests/settings.mjs"
+    "test:browser": "node tests/login.mjs && node tests/platforms.mjs && node tests/room.mjs && node tests/browser.mjs && node tests/settings.mjs"
   },
   "dependencies": {
     "@applemusic-like-lyrics/core": "0.7.2",
@@ -43,6 +43,7 @@
     "lucide-react": "^0.577.0",
     "music-metadata": "^11.16.1",
     "opencc-wasm": "^0.13.1",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "semver": "7.7.4",

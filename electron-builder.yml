@@ -13,6 +13,9 @@ files:
   - server.mjs
   - account-store.mjs
   - desktop-account.mjs
+  - netease-account.mjs
+  - netease-crypto.mjs
+  - netease-requests.mjs
   - catalog-requests.mjs
   - lyric-requests.mjs
   - listen-links.mjs
@@ -49,7 +52,7 @@ linux:
     entry:
       StartupWMClass: moffmusic
       Categories: AudioVideo;Audio;Player;
-      Keywords: Music;Lyrics;QQ Music;Audio;
+      Keywords: Music;Lyrics;QQ Music;NetEase;Audio;
 deb:
   artifactName: MoffMusic-${version}-linux-amd64.deb
   depends:

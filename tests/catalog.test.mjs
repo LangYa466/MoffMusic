@@ -19,6 +19,22 @@ test('legacy and nested metadata retain usable links and media identifiers', () 
   assert.deepEqual([list.id, list.name, list.cover], ['42', 'List', 'https://example.com/list'])
 })
 
+test('QQ library folders can be readable without accepting playlist writes', () => {
+  const list = { dirId: 1, dirName: 'Mine', tid: 17 }
+  assert.equal(playlist(list, true).writable, true)
+  assert.equal(playlist({ ...list, dirId: 199, dirType: 0 }, true).writable, true)
+  for (const data of [
+    { ...list, dirId: 200 },
+    { ...list, dirType: 1 },
+    { dirname: 'Other', dirid: 202 },
+  ]) {
+    const item = playlist(data, true)
+    assert.equal(item.own, true)
+    assert.equal(item.writable, false)
+  }
+  assert.equal(playlist(list).writable, false)
+})
+
 async function catalogServer(t) {
   const directory = mkdtempSync(join(tmpdir(), 'moff-catalog-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -149,6 +165,46 @@ test('automatic search rejects namesakes and requires timing checks for alternat
   assert.deepEqual(await api('/lyrics/amll', recording), { ttml, verifyTiming: true })
   items.push({ id: 4, qqMusicIds: [recording.mid] })
   assert.deepEqual(await api('/lyrics/amll', recording), { ttml })
+})
+
+test('AMLL keeps NetEase exact IDs, alternate timings and manual editions separate from QQ', async (t) => {
+  const { origin } = await catalogServer(t)
+  const local = globalThis.fetch
+  const calls = []
+  const cloud = { id: 2, ncmMusicIds: ['42'], artistNames: ['North'], musicNames: ['Sample'], lyrics: '<tt>cloud</tt>' }
+  const qq = { ...cloud, id: 1, ncmMusicIds: [], qqMusicIds: ['42'], lyrics: '<tt>qq</tt>' }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.origin === origin) return local(url, init)
+    const upstream = new URL(url)
+    calls.push(upstream.pathname + upstream.search)
+    const params = upstream.searchParams
+    if (params.has('q')) return Response.json({ status: 200, data: { items: [qq, cloud] } })
+    if (params.get('ncmMusicId') === '77') return new Response(null, { status: 404 })
+    if (params.get('ncmMusicId') === '88') return new Response(null, { status: 503 })
+    if (upstream.pathname.endsWith('/ncm-lyrics/88.ttml')) return new Response('<tt>mirror</tt>')
+    return Response.json({ status: 200, data: params.has('qqMusicId') || params.get('id') === '1' ? qq : cloud })
+  })
+  const source = 'netease'
+  assert.equal((await api('/lyrics/amll', { mid: '42', source })).ttml, cloud.lyrics)
+  assert.equal(calls[0], '/v1/lyrics/get?ncmMusicId=42')
+  assert.equal((await api('/lyrics/amll', { mid: '42' })).ttml, qq.lyrics)
+  assert.equal((await api('/lyrics/amll', { mid: '88', source })).ttml, '<tt>mirror</tt>')
+  assert.deepEqual(await api('/lyrics/amll', { mid: '77', source, title: 'Sample', artist: 'North' }), {
+    ttml: cloud.lyrics,
+    verifyTiming: true,
+  })
+  assert.deepEqual(
+    (await api('/lyrics/search', { q: 'Sample', source })).items.map((i) => i.id),
+    [2],
+  )
+  assert.deepEqual(
+    (await api('/lyrics/search', { q: 'Sample', source: 'local' })).items.map((i) => i.id),
+    [1, 2],
+  )
+  assert.equal((await api('/lyrics/amll', { id: 2, source })).ttml, cloud.lyrics)
+  await assert.rejects(api('/lyrics/amll', { id: 1, source }), /已下架/)
+  await assert.rejects(api('/lyrics/amll', { mid: 'qqMid', source }))
+  await assert.rejects(api('/lyrics/amll', { mid: '42', source: 'unsupported' }))
 })
 
 test('room IDs resolve the exact recording and media file without a placeholder MID', async (t) => {

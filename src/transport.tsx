@@ -1,11 +1,12 @@
 import { ChevronDown, Maximize2, Volume2, VolumeX, X } from 'lucide-react'
 import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { time, type Song } from './catalog'
+import { songKey, time, type Song } from './catalog'
+import { Like } from './favorites'
 import { FluidArtwork, SyncedLines } from './features'
 import { Glyph } from './icons'
 import { useRoom } from './listen'
 import { cycle, play, seek, setShuffle, skip, toggle, usePlayer, volume } from './player'
-import { Artists, Cover, Feedback, Like, link, TrackList } from './shared'
+import { Artists, Cover, Feedback, link, TrackList } from './shared'
 import { useText } from './language'
 import { SoundButton, useSettings } from './settings'
 import { useMotion, usePreferences } from './preferences'
@@ -141,7 +142,7 @@ function Volume() {
   )
 }
 function Lines({ track, tools }: { track: Song; tools: HTMLElement | null }) {
-  return <Suspense fallback={null}>{track.mid && <SyncedLines key={track.mid} tools={tools} />}</Suspense>
+  return <Suspense fallback={null}>{track.mid && <SyncedLines key={songKey(track)} tools={tools} />}</Suspense>
 }
 export function LyricsPage({ track }: { track: Song }) {
   const tr = useText()
@@ -181,7 +182,7 @@ export function LyricsPage({ track }: { track: Song }) {
         <div className="metadata">
           <div>
             {track.mid ? (
-              <a href={link('song', track.mid, track.name)}>{tr(track.name)}</a>
+              <a href={link('song', track.mid, track.name, '', track.source)}>{tr(track.name)}</a>
             ) : (
               <span>{tr(track.name)}</span>
             )}
@@ -315,7 +316,10 @@ export function Transport() {
                   <div className="now-info">
                     <Artists list={track.artists} />
                     {track.album.mid && (
-                      <a href={link('album', track.album.mid, track.album.name)}> — {tr(track.album.name)}</a>
+                      <a href={link('album', track.album.mid, track.album.name, '', track.source)}>
+                        {' '}
+                        — {tr(track.album.name)}
+                      </a>
                     )}
                   </div>
                 )}

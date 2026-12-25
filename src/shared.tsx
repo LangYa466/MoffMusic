@@ -1,30 +1,21 @@
-import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, Info, ListEnd, ListPlus, LoaderCircle, Music2, Search, X } from 'lucide-react'
-import {
-  createContext,
-  Fragment,
-  memo,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
-import { Glyph } from './icons'
-import { useRoom } from './listen'
-import { api, favoriteRequest, LoginRequired, personal, time, type Artist, type Playlist, type Song } from './catalog'
-import { enqueue, move, play, remove, setShuffle, usePlayer, type StationSource } from './player'
+import { ChevronDown, ChevronUp, Info, ListEnd, ListPlus, Music2, Search, X } from 'lucide-react'
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { LoginButton } from './accounts'
+import { ActionPopover } from './ActionPopover'
+import { LoginRequired, songKey, sources, time, type Artist, type Playlist, type Song, type Source } from './catalog'
+import { Like } from './favorites'
+import { Glyph, PlatformMark } from './icons'
 import { useText } from './language'
+import { useRoom } from './listen'
+import { enqueue, move, play, remove, setShuffle, usePlayer, type StationSource } from './player'
 
-export function link(kind: string, id: string, name = '', cover = '') {
-  return `#${kind}?${new URLSearchParams({ id, name, cover })}`
+export function link(kind: string, id: string, name = '', cover = '', source?: Source) {
+  return `#${kind}?${new URLSearchParams({ id, name, cover, ...(source && { source }) })}`
 }
 export function playlistLink(p: Playlist) {
-  return link(p.own ? 'own' : 'playlist', p.id, p.name, p.cover)
+  return link(p.own ? 'own' : 'playlist', p.id, p.name, p.cover, p.source ?? 'qq')
 }
-export function Cover({ src, eager = false }: { src: string; eager?: boolean }) {
+export function Cover({ src, eager = false, mark }: { src: string; eager?: boolean; mark?: Source }) {
   const [failed, setFailed] = useState('')
   return (
     <span className="art">
@@ -33,6 +24,7 @@ export function Cover({ src, eager = false }: { src: string; eager?: boolean }) 
       ) : (
         <Music2 size="42%" />
       )}
+      {mark && <PlatformMark source={mark} size={18} />}
     </span>
   )
 }
@@ -43,80 +35,21 @@ export function Artists({ list }: { list: Artist[] }) {
       {list.map((a, i) => (
         <Fragment key={i}>
           {i > 0 && '、'}
-          {a.mid ? <a href={link('artist', a.mid, a.name)}>{tr(a.name)}</a> : tr(a.name)}
+          {a.mid ? <a href={link('artist', a.mid, a.name, '', a.source)}>{tr(a.name)}</a> : tr(a.name)}
         </Fragment>
       ))}
     </span>
   )
 }
-type AccountStatus = {
-  profile: { str_musicid?: string; musicid?: number; nickname?: string; nick?: string } | null
-  warning?: string
-  retryable?: boolean
-}
-export function useAccount() {
-  const retry = useRef(false)
-  const query = useQuery({
-    queryKey: ['account'],
-    queryFn: async ({ signal }): Promise<AccountStatus> => {
-      try {
-        const params = retry.current ? { retry: 1 } : undefined
-        retry.current = false
-        const { data } = await api('/login/status', params, undefined, signal)
-        return { profile: data.profile ?? null, warning: data.warning, retryable: data.retryable }
-      } catch (error) {
-        if (error instanceof LoginRequired) return { profile: null }
-        throw error
-      }
-    },
-    networkMode: 'always',
-    refetchOnReconnect: false,
-    staleTime: 5 * 60_000,
-  })
-  return {
-    ...query,
-    data: query.data?.profile,
-    warning: query.data?.warning,
-    retryable: query.data?.retryable,
-    retry() {
-      retry.current = true
-      return query.refetch()
-    },
-  }
-}
-export function useLibraryLikes() {
-  const account = useAccount()
-  return useQuery({
-    queryKey: ['likes'],
-    queryFn: ({ signal }) => personal(signal),
-    enabled: !!account.data,
-    staleTime: 120000,
-  })
-}
-export function LoginButton() {
-  const tr = useText()
-  const account = useAccount()
-  if (!account.data && (account.isPending || (account.isError && account.isFetching))) {
-    return <span role="status">{tr('正在確認登入狀態…')}</span>
-  }
-  if (!account.data && account.isError) {
-    return <button onClick={() => account.refetch()}>{tr('再試一次')}</button>
-  }
-  return (
-    <button className="accent" onClick={() => usePlayer.setState({ panel: 'login' })}>
-      {tr('登入 QQ 音樂')}
-    </button>
-  )
-}
-export function Feedback({ error, retry }: { error: Error | null; retry?: () => void }) {
+export function Feedback({ error, retry, partial }: { error: Error | null; retry?: () => void; partial?: boolean }) {
   const tr = useText()
   return (
-    <div className="feedback" role="status">
+    <div className={partial ? 'feedback partial' : 'feedback'} role="status">
       {error ? (
         <>
           <p>{tr(error.message)}</p>
           {error instanceof LoginRequired ? (
-            <LoginButton />
+            <LoginButton source={error.source} />
           ) : (
             retry && <button onClick={retry}>{tr('再試一次')}</button>
           )}
@@ -127,203 +60,38 @@ export function Feedback({ error, retry }: { error: Error | null; retry?: () => 
     </div>
   )
 }
-const Favorites = createContext<{
-  ids: Set<string>
-  pending: Set<string>
-  loading: boolean
-  change: (track: Song) => void
-} | null>(null)
-
-export function FavoritesProvider({ children }: { children: ReactNode }) {
-  const client = useQueryClient()
-  const account = useAccount()
-  const likes = useLibraryLikes()
-  const current = () => client.getQueryData<AccountStatus>(['account'])?.profile === account.data
-  const [confirmed, setConfirmed] = useState<{ account: unknown; ids: Set<string> }>()
-  const ids = useMemo(
-    () =>
-      account.data && likes.data
-        ? new Set(likes.data.map((t) => t.mid))
-        : confirmed && confirmed.account === account.data
-          ? confirmed.ids
-          : new Set<string>(),
-    [likes.data, confirmed, account.data],
-  )
-  const pendingMids = useMutationState({
-    filters: { mutationKey: ['favorite'], status: 'pending' },
-    select: (m) => (m.state.variables as Song).mid,
-  })
-  const pending = useMemo(() => new Set(pendingMids), [pendingMids])
-  const mutation = useMutation({
-    mutationKey: ['favorite'],
-    retry: false,
-    mutationFn: async (track: Song) => {
-      const request = favoriteRequest(track, !ids.has(track.mid))
-      if (!current()) throw new LoginRequired()
-      const result = await api('/user/song/like', {}, request)
-      if (result.liked !== request.liked) throw new Error('未能確認收藏狀態。')
-      return request.liked
-    },
-    onSuccess: async (liked, track) => {
-      if (!current()) return
-      await client.cancelQueries({ queryKey: ['likes'] })
-      if (!current()) return
-      if (client.getQueryData(['likes'])) {
-        client.setQueryData<Song[]>(['likes'], (old = []) => {
-          const others = old.filter((t) => t.mid !== track.mid)
-          return liked ? [track, ...others] : others
-        })
-      } else {
-        setConfirmed((previous) => {
-          const next = new Set(previous?.account === account.data ? previous?.ids : [])
-          if (liked) next.add(track.mid)
-          else next.delete(track.mid)
-          return { account: account.data, ids: next }
-        })
-        void client.invalidateQueries({ queryKey: ['likes'] })
-      }
-      usePlayer.setState({ notice: liked ? '已加入「我喜歡」' : '已取消喜歡' })
-    },
-    onError(error) {
-      if (!current()) return
-      if (error instanceof LoginRequired) usePlayer.setState({ panel: 'login' })
-      else usePlayer.setState({ notice: error.message })
-      void client.invalidateQueries({ queryKey: ['likes'] })
-    },
-  })
-  return (
-    <Favorites.Provider
-      value={{
-        ids,
-        pending,
-        loading: account.isPending,
-        change(track) {
-          if (!account.data && account.isError) void account.refetch()
-          else if (!account.data || likes.error instanceof LoginRequired) usePlayer.setState({ panel: 'login' })
-          else if (!pending.has(track.mid)) mutation.mutate(track)
-        },
-      }}
-    >
-      {children}
-    </Favorites.Provider>
-  )
-}
-export function Like({ track }: { track: Song }) {
-  const tr = useText()
-  const favorites = useContext(Favorites)!
-  if (track.local || !track.mid) return null
-  const liked = favorites.ids.has(track.mid)
-  const saving = favorites.pending.has(track.mid)
-  const busy = saving || favorites.loading
-  const label = tr(busy ? '正在同步喜歡狀態' : liked ? '取消喜歡' : '喜歡')
-  return (
-    <button
-      title={label}
-      aria-label={label}
-      aria-pressed={liked}
-      aria-busy={busy}
-      className={liked ? 'favorite liked' : 'favorite'}
-      disabled={busy}
-      onClick={() => favorites.change(track)}
-    >
-      {saving ? <LoaderCircle className="busy-icon" size={18} /> : <Glyph name="favorite" size={18} filled={liked} />}
-    </button>
-  )
-}
 function TrackActions({ track }: { track: Song }) {
   const tr = useText()
-  const menu = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const id = useId()
-  function open(last: boolean, keyboard: boolean) {
-    const el = menu.current!
-    const bounds = trigger.current!.getBoundingClientRect()
-    if (el.matches(':popover-open')) return el.hidePopover()
-    el.showPopover()
-    const below = bounds.bottom + el.offsetHeight + 12 < innerHeight
-    el.style.setProperty('--origin-y', below ? 'top' : 'bottom')
-    el.style.left = `${Math.max(8, bounds.right - el.offsetWidth)}px`
-    el.style.top = `${below ? bounds.bottom + 4 : Math.max(8, bounds.top - el.offsetHeight - 4)}px`
-    if (keyboard)
-      el.querySelector<HTMLElement>(last ? ':scope > :last-child' : 'button')?.focus({ preventScroll: true })
-  }
   return (
-    <>
-      <button
-        title={tr('更多操作')}
-        className="row-menu"
-        aria-controls={id}
-        aria-expanded={false}
-        aria-haspopup="menu"
-        ref={trigger}
-        onClick={(e) => open(false, !e.detail)}
-        onKeyDown={(e) => {
-          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-          e.preventDefault()
-          open(e.key === 'ArrowUp', true)
-        }}
-      >
-        <Glyph name="more" size={18} />
-      </button>
-      <div
-        id={id}
-        ref={menu}
-        role="menu"
-        aria-label={tr(track.name)}
-        popover="auto"
-        className="song-actions"
-        onToggle={(e) => {
-          trigger.current?.setAttribute('aria-expanded', String(e.newState === 'open'))
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            e.stopPropagation()
-            menu.current?.hidePopover()
-            trigger.current?.focus({ preventScroll: true })
-          }
-          if (e.key === 'Tab') {
-            menu.current?.hidePopover()
-            trigger.current?.focus({ preventScroll: true })
-          }
-          if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
-            e.preventDefault()
-            const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button,a'))
-            const current = items.indexOf(document.activeElement as HTMLElement)
-            const index =
-              e.key === 'Home'
-                ? 0
-                : e.key === 'End'
-                  ? items.length - 1
-                  : (current + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
-            items[index].focus({ preventScroll: true })
-          }
-        }}
-        onClick={() => {
-          menu.current?.hidePopover()
-          trigger.current?.focus({ preventScroll: true })
-        }}
-      >
-        <button role="menuitem" onClick={() => enqueue(track, true)}>
-          <ListPlus size={18} />
-          {tr('下一首播放')}
-        </button>
-        <button role="menuitem" onClick={() => enqueue(track, false)}>
-          <ListEnd size={18} />
-          {tr('加入播放列表')}
-        </button>
-        <a role="menuitem" href={link('song', track.mid, track.name)}>
-          <Info size={17} />
-          {tr('歌曲介紹')}
-        </a>
-        {track.album.mid && (
-          <a role="menuitem" href={link('album', track.album.mid, track.album.name)}>
-            <Glyph name="library" size={17} />
-            {tr('顯示專輯')}
+    <ActionPopover
+      menu
+      trigger={{ title: tr('更多操作'), className: 'row-menu', children: <Glyph name="more" size={18} /> }}
+      label={tr(track.name)}
+      className="song-actions"
+    >
+      {() => (
+        <>
+          <button role="menuitem" onClick={() => enqueue(track, true)}>
+            <ListPlus size={18} />
+            {tr('下一首播放')}
+          </button>
+          <button role="menuitem" onClick={() => enqueue(track, false)}>
+            <ListEnd size={18} />
+            {tr('加入播放列表')}
+          </button>
+          <a role="menuitem" href={link('song', track.mid, track.name, '', track.source)}>
+            <Info size={17} />
+            {tr('歌曲介紹')}
           </a>
-        )}
-      </div>
-    </>
+          {track.album.mid && (
+            <a role="menuitem" href={link('album', track.album.mid, track.album.name, '', track.source)}>
+              <Glyph name="library" size={17} />
+              {tr('顯示專輯')}
+            </a>
+          )}
+        </>
+      )}
+    </ActionPopover>
   )
 }
 export const TrackList = memo(function TrackList({
@@ -354,6 +122,7 @@ export const TrackList = memo(function TrackList({
     movement.current = null
     const rows = list.current.children
     const destination = rows[from + direction]
+    if (!destination || !rows[from]) return
     if (keyboard) {
       const action = direction === 1 ? '.move-down:enabled' : '.move-up:enabled'
       const button =
@@ -375,72 +144,88 @@ export const TrackList = memo(function TrackList({
     }
   }, [tracks])
   if (!tracks.length) return <p className="feedback">{tr('目前沒有歌曲')}</p>
+  const currentKey = current?.mid ? songKey(current) : undefined
   return (
     <div ref={list} className={queue ? 'tracks compact' : numbers ? 'tracks numbered' : 'tracks'}>
-      {tracks.map((t, i) => (
-        <div
-          key={`${t.mid || t.id}-${i}`}
-          aria-current={(queue ? index === i : current?.mid === t.mid) || undefined}
-          className={'track' + ((queue ? index === i : current?.mid === t.mid) ? ' current' : '')}
-        >
-          <button
-            className="thumb"
-            title={'播放 ' + tr(t.name || `歌曲 ${t.id}`)}
-            onClick={() => play(tracks, i, [], true, source)}
+      {tracks.map((t, i) => {
+        const active = queue ? index === i : !!t.mid && currentKey === songKey(t)
+        const sourceName = t.local ? '' : sources[t.source ?? 'qq']
+        const title = tr(t.name || `歌曲 ${t.id}`)
+        return (
+          <div
+            key={`${t.mid ? songKey(t) : t.id}-${i}`}
+            aria-current={active || undefined}
+            className={'track' + (active ? ' current' : '')}
           >
-            {numbers ? <span>{numbers.get(t)}</span> : <Cover src={t.album.cover} />}
-            <Glyph name={(queue ? index === i : current?.mid === t.mid) ? 'playing' : 'play'} size={18} />
-          </button>
-          <div className="track-name">
-            {t.mid ? (
-              <a href={link('song', t.mid, t.name)}>{tr(t.name)}</a>
-            ) : (
-              <span>{tr(t.name || `歌曲 ${t.id}`)}</span>
-            )}
-            <Artists list={t.artists} />
-          </div>
-          {!queue && !numbers && (
-            <div className="album">
-              {t.album.mid ? (
-                <a href={link('album', t.album.mid, t.album.name)}>{tr(t.album.name)}</a>
-              ) : (
-                tr(t.album.name)
-              )}
+            <button
+              className="thumb"
+              title={tr('播放') + ' ' + title}
+              onClick={() => play(tracks, i, [], true, source)}
+            >
+              {numbers ? <span>{numbers.get(t)}</span> : <Cover src={t.album.cover} />}
+              <Glyph name={active ? 'playing' : 'play'} size={18} />
+            </button>
+            <div className="track-name">
+              <div className="track-title">
+                {sourceName && (
+                  <span className="track-source" role="img" aria-label={tr(sourceName)} title={tr(sourceName)}>
+                    <PlatformMark source={t.source ?? 'qq'} size={15} />
+                  </span>
+                )}
+                {t.vip && <span className="vip-tag">{t.source === 'netease' ? tr('黑膠 VIP') : 'SVIP'}</span>}
+                {t.mid ? (
+                  <a href={link('song', t.mid, t.name, '', t.source)} title={title}>
+                    {title}
+                  </a>
+                ) : (
+                  <span>{title}</span>
+                )}
+              </div>
+              <Artists list={t.artists} />
             </div>
-          )}
-          <small>{t.duration > 0 ? time(t.duration) : '–'}</small>
-          <Like track={t} />
-          {queue ? (
-            <>
-              <button
-                className="move-up"
-                title="上移"
-                disabled={!canEdit || i === 0}
-                onClick={(e) => reorder(i, -1, !e.detail)}
-              >
-                <ChevronUp size={16} />
-              </button>
-              <button
-                className="move-down"
-                title="下移"
-                disabled={!canEdit || i === tracks.length - 1}
-                onClick={(e) => reorder(i, 1, !e.detail)}
-              >
-                <ChevronDown size={16} />
-              </button>
-              <button
-                title={tr(inRoom ? '從房間歌單移除' : '從播放列表移除')}
-                disabled={!canEdit || (inRoom && tracks.length === 1)}
-                onClick={() => remove(i)}
-              >
-                <X size={16} />
-              </button>
-            </>
-          ) : (
-            <TrackActions track={t} />
-          )}
-        </div>
-      ))}
+            {!queue && !numbers && (
+              <div className="album">
+                {t.album.mid ? (
+                  <a href={link('album', t.album.mid, t.album.name, '', t.source)}>{tr(t.album.name)}</a>
+                ) : (
+                  tr(t.album.name)
+                )}
+              </div>
+            )}
+            <small>{t.duration > 0 ? time(t.duration) : '–'}</small>
+            <Like track={t} />
+            {queue ? (
+              <>
+                <button
+                  className="move-up"
+                  title="上移"
+                  disabled={!canEdit || i === 0}
+                  onClick={(e) => reorder(i, -1, !e.detail)}
+                >
+                  <ChevronUp size={16} />
+                </button>
+                <button
+                  className="move-down"
+                  title="下移"
+                  disabled={!canEdit || i === tracks.length - 1}
+                  onClick={(e) => reorder(i, 1, !e.detail)}
+                >
+                  <ChevronDown size={16} />
+                </button>
+                <button
+                  title={tr(inRoom ? '從房間歌單移除' : '從播放列表移除')}
+                  disabled={!canEdit || (inRoom && tracks.length === 1)}
+                  onClick={() => remove(i)}
+                >
+                  <X size={16} />
+                </button>
+              </>
+            ) : (
+              <TrackActions track={t} />
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 })

@@ -26,10 +26,10 @@ async function visit(kind) {
 async function verifyLike() {
   const candidate = page
     .locator('main .track')
-    .filter({ has: page.getByTitle('喜歡', { exact: true }) })
+    .filter({ has: page.getByTitle('收藏至歌單', { exact: true }) })
     .first()
-  await candidate.locator('button[title="喜歡"]:enabled').waitFor()
-  const href = await candidate.locator('.track-name > a').getAttribute('href')
+  await candidate.locator('button[title="收藏至歌單"]:enabled').waitFor()
+  const href = await candidate.locator('.track-title > a').getAttribute('href')
   const mid = new URLSearchParams(href.split('?')[1]).get('id')
   const row = page
     .locator('main .track')
@@ -49,14 +49,16 @@ async function verifyLike() {
   }
   assert.equal(await inLibrary(), false)
   try {
-    await row.getByTitle('喜歡', { exact: true }).click()
-    await row.getByTitle('取消喜歡').waitFor()
+    await row.getByTitle('收藏至歌單', { exact: true }).click()
+    await page.locator('.like-menu:popover-open').getByText('紅心歌單', { exact: true }).click()
+    await row.getByTitle('管理收藏').waitFor()
     assert.equal(await inLibrary(), true)
     console.log('Like confirmed by independent library read')
   } finally {
     if (await inLibrary()) {
-      await row.getByTitle('取消喜歡').click()
-      await row.getByTitle('喜歡', { exact: true }).waitFor()
+      await row.getByTitle('管理收藏').click()
+      await page.locator('.like-menu:popover-open').getByText('紅心歌單', { exact: true }).click()
+      await row.getByTitle('收藏至歌單', { exact: true }).waitFor()
     }
     assert.equal(await inLibrary(), false)
     console.log('Original unliked state verified')
@@ -74,7 +76,7 @@ try {
     await img.screenshot({ path: qr })
     console.log('Scan the QR code in', qr)
     await page
-      .getByText('登出', { exact: true })
+      .locator('.account-row[data-source="qq"] .account-user')
       .or(page.getByText(/已失效|無法連線/))
       .first()
       .waitFor({ timeout: 120000 })
@@ -82,19 +84,19 @@ try {
     rmSync(qr, { force: true })
   }
   await page.reload()
-  await page.getByText('登出', { exact: true }).waitFor()
+  await page.locator('.account-row[data-source="qq"] .account-user').waitFor()
   console.log('Logged in')
   for (const kind of ['daily', 'guess', 'radar', 'likes', 'library']) {
     try {
-      await visit(kind)
+      await visit(['daily', 'guess', 'radar'].includes(kind) ? `${kind}?source=qq` : kind)
       const name = { daily: '每日推薦', guess: '猜你喜歡', radar: '專屬雷達', likes: '我喜歡', library: '我的歌單' }[
         kind
       ]
       await page.getByRole('heading', { name, exact: true }).waitFor()
       if (kind === 'library') {
-        await page.locator('.tile,.feedback:not([role])').first().waitFor()
-        if (await page.locator('.tile').count()) {
-          await page.locator('.tile').first().click()
+        await page.locator('.tile:not(.heart-tile),.feedback:not([role])').first().waitFor()
+        if (await page.locator('.tile:not(.heart-tile)').count()) {
+          await page.locator('.tile:not(.heart-tile)').first().click()
           await page.locator('header.detail').waitFor()
           await page.locator('.track,.feedback:not([role])').first().waitFor()
         }
@@ -105,7 +107,7 @@ try {
       failures.push(kind + ' ' + error.name)
     }
   }
-  await visit('daily')
+  await visit('daily?source=qq')
   await page.getByRole('heading', { name: '每日推薦' }).waitFor()
   if (process.env.MOFF_TEST_LIKE === 'confirmed') await verifyLike()
   await page.locator('.thumb').first().click()
