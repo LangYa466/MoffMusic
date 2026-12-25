@@ -1,13 +1,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ChevronLeft, CircleUserRound, FolderOpen, PanelLeft, Settings as SettingsIcon, X } from 'lucide-react'
-import { Glyph, type SymbolName } from './icons'
+import { ChevronLeft, FolderOpen, PanelLeft, Settings as SettingsIcon, X } from 'lucide-react'
+import { Glyph, PlatformMark, type SymbolName } from './icons'
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, categories, LoginRequired, stations, type Category, type Group } from './catalog'
-import { ArtistPage, Library, Radio, RecordPage, SearchBar, SearchPage, SongPage, Today, useLists } from './pages'
-import { LocalMusic } from './features'
+import { api, categories, LoginRequired, parseSource, sources, stations, type Category, type Group, type Source } from './catalog'
+import { ArtistPage, HeartPlaylist, Library, Radio, RecordPage, SearchBar, SearchPage, SongPage, Today } from './pages'
+import { LocalMusic, NeteaseLogin } from './features'
+import { platforms, useLoginTarget } from './source'
 import { loginComplete, play, seek, skip, toggle, usePlayer } from './player'
-import { Cover, FavoritesProvider, Feedback, LoginButton, playlistLink, useAccount } from './shared'
+import {
+  AccountCard,
+  FavoritesProvider,
+  Feedback,
+  LoginButton,
+  openLogin,
+  useAccount,
+} from './shared'
 import { LyricsPage, Modal, QueuePanel, SidePlayer, Transport } from './transport'
 import { RoomPanel } from './room'
 import { closeRoom, resetRoom, useRoom } from './listen'
@@ -52,6 +60,7 @@ function Login({ fromRoom }: { fromRoom: boolean }) {
       if (code === 803) {
         key = ''
         await cache.resetQueries({ queryKey: ['account'] })
+        await cache.resetQueries({ queryKey: ['account-detail'] })
         if (!active) return
         void cache.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
         loginComplete()
@@ -111,7 +120,8 @@ function Login({ fromRoom }: { fromRoom: boolean }) {
 function Page({ kind, params }: { kind: string; params: URLSearchParams }) {
   const id = params.get('id') || ''
   const name = params.get('name') || ''
-  if (Object.hasOwn(stations, kind)) return <Radio group={kind as Group} />
+  const source = parseSource(params.get('source'))
+  if (Object.hasOwn(stations, kind)) return <Radio group={kind as Group} source={source} />
   switch (kind) {
     case 'local':
       return (
@@ -124,22 +134,25 @@ function Page({ kind, params }: { kind: string; params: URLSearchParams }) {
     case 'library':
     case 'likes':
       return <Library liked={kind === 'likes'} />
+    case 'hearts':
+      return <HeartPlaylist source={source ?? 'netease'} />
     case 'collection':
       return <LibraryIndex />
     case 'playlist':
     case 'own':
     case 'album':
-      return <RecordPage kind={kind} id={id} name={name} cover={params.get('cover') || ''} />
+      return <RecordPage kind={kind} id={id} name={name} cover={params.get('cover') || ''} source={source} />
     case 'song':
-      return <SongPage id={id} />
+      return <SongPage id={id} source={source} />
     case 'artist':
-      return <ArtistPage id={id} name={name} />
+      return <ArtistPage id={id} name={name} source={source} />
     case 'search': {
       const type = params.get('type') || ''
       return (
         <SearchPage
           keyword={params.get('keyword') || ''}
           category={Object.hasOwn(categories, type) ? (type as Category) : 'song'}
+          source={source}
         />
       )
     }
@@ -190,10 +203,11 @@ function App() {
   const depth = useRef(0)
   const [kind = '', query] = hash.slice(1).split('?')
   const params = new URLSearchParams(query)
-  const account = useAccount()
-  const lists = useLists()
+  const loginSource = useLoginTarget((s) => s.source)
+  const account = useAccount('qq')
+  const netease = useAccount('netease')
   const track = usePlayer((s) => (s.panel === 'lyrics' || s.panel === 'now' ? s.tracks[s.index] : undefined))
-  const currentTab = ['library', 'local', 'likes', 'own'].includes(kind) ? 'collection' : kind || 'home'
+  const currentTab = ['library', 'local', 'likes', 'own', 'hearts'].includes(kind) ? 'collection' : kind || 'home'
   useEffect(() => {
     if (kind === 'search' && !query) main.current?.querySelector<HTMLInputElement>('.search input')?.focus()
   }, [kind, query])
@@ -202,7 +216,7 @@ function App() {
   useEffect(() => {
     if (panel !== 'login') setRoomLogin(false)
   }, [panel])
-  const accountId = account.data && String(account.data.str_musicid ?? account.data.musicid ?? '')
+  const accountId = account.data && String(account.data.str_musicid ?? account.data.musicid ?? account.data.userId ?? '')
   const previousAccount = useRef(accountId)
   const [refreshFailed, setRefreshFailed] = useState(false)
   useLayoutEffect(() => {
@@ -216,18 +230,20 @@ function App() {
       if (accountId === null) useRoom.setState({ needsLogin: true, error: '登入狀態已失效，請重新登入。' })
     }
     for (const key of ['library', 'likes', 'own', 'radio']) {
-      const filter = { queryKey: [key] }
-      if (accountId === null && (key === 'library' || key === 'likes')) cache.removeQueries(filter)
-      else void cache.resetQueries(filter)
+      if (accountId === null && (key === 'library' || key === 'likes'))
+        cache.removeQueries({ queryKey: [key, 'qq'] })
+      else void cache.resetQueries({ queryKey: [key] })
     }
   }, [accountId])
   const { refetch } = account
+  const refetchNetease = netease.refetch
   useEffect(() => {
     return window.onAccountChanged?.(() => {
       void cache.cancelQueries({ queryKey: ['account'] })
       void refetch()
+      void refetchNetease()
     })
-  }, [refetch])
+  }, [refetch, refetchNetease])
   useEffect(() => {
     const controller = new AbortController()
     let lastCheck = 0
@@ -236,20 +252,21 @@ function App() {
     async function refresh(retry = false) {
       if (refreshing) return
       if (accountId == null) {
-        if (cache.getQueryState(['account'])?.status === 'error') void refetch()
+        if (cache.getQueryState(['account', 'qq'])?.status === 'error') void refetch()
         return
       }
       refreshing = true
       lastCheck = Date.now()
-      const generation = cache.getQueryState(['account'])?.dataUpdateCount
+      const generation = cache.getQueryState(['account', 'qq'])?.dataUpdateCount
       try {
         await api('/login/refresh', {}, retry ? { retry: true } : {}, controller.signal)
         if (!controller.signal.aborted) setRefreshFailed(false)
       } catch (error) {
-        if (controller.signal.aborted || generation !== cache.getQueryState(['account'])?.dataUpdateCount) return
+        if (controller.signal.aborted || generation !== cache.getQueryState(['account', 'qq'])?.dataUpdateCount)
+          return
         if (error instanceof LoginRequired) {
-          void cache.cancelQueries({ queryKey: ['account'] })
-          cache.setQueryData(['account'], { profile: null })
+          void cache.cancelQueries({ queryKey: ['account', 'qq'] })
+          cache.setQueryData(['account', 'qq'], { profile: null })
         } else {
           setRefreshFailed(true)
           lastCheck = 0
@@ -267,7 +284,7 @@ function App() {
         return
       }
       await refresh(true)
-      if (!controller.signal.aborted && (account.retryable || cache.getQueryState(['account'])?.status === 'error'))
+      if (!controller.signal.aborted && (account.retryable || cache.getQueryState(['account', 'qq'])?.status === 'error'))
         void refetch()
     }
     void refresh()
@@ -364,16 +381,23 @@ function App() {
       window.removeEventListener('keydown', keyboard, true)
     }
   }, [])
-  async function logout() {
-    if (useRoom.getState().joined) await closeRoom()
-    resetRoom()
-    await api('/logout')
-    void play([], -1)
+  async function logout(source: Source) {
+    if (source === 'netease') {
+      await api('/netease/logout', undefined, {})
+      cache.removeQueries({ queryKey: ['library', source] })
+      cache.removeQueries({ queryKey: ['likes', source] })
+    } else {
+      if (useRoom.getState().joined) await closeRoom()
+      resetRoom()
+      await api('/logout')
+      void play([], -1)
+      cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
+    }
     location.hash = 'home'
-    void cache.cancelQueries({ queryKey: ['account'] })
-    cache.setQueryData(['account'], { profile: null })
-    cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'account' })
-    await cache.invalidateQueries({ queryKey: ['account'] })
+    void cache.cancelQueries({ queryKey: ['account', source] })
+    cache.setQueryData(['account', source], { profile: null })
+    cache.removeQueries({ queryKey: ['account-detail', source] })
+    await cache.invalidateQueries({ queryKey: ['account', source] })
   }
   const warning = account.isError
     ? '暫時無法確認登入狀態。'
@@ -410,27 +434,27 @@ function App() {
             <FolderOpen />
             {tr('本機音樂')}
           </a>
-          {account.data && !!lists.data?.length && <h3>{tr('播放清單')}</h3>}
-          {account.data &&
-            lists.data?.map((p) => (
-              <a key={p.id} className={params.get('id') === p.id ? 'selected' : ''} href={playlistLink(p)}>
-                <Cover src={p.cover} />
-                <span>{tr(p.name)}</span>
-              </a>
-            ))}
         </nav>
         <div className="account">
-          <CircleUserRound />
-          {account.data ? (
-            <>
-              <span>{tr(account.data.nickname || account.data.nick || 'QQ 音樂')}</span>
-              <button onClick={() => logout().catch((e) => usePlayer.setState({ notice: e.message }))}>
-                {tr('登出')}
-              </button>
-            </>
-          ) : (
-            <LoginButton />
-          )}
+          {platforms.map((s) => {
+            const status = s === 'netease' ? netease : account
+            return (
+              <div className="account-row" key={s}>
+                {status.data ? (
+                  <AccountCard
+                    source={s}
+                    profile={status.data}
+                    onLogout={() => logout(s).catch((e) => usePlayer.setState({ notice: e.message }))}
+                  />
+                ) : (
+                  <>
+                    <PlatformMark source={s} size={18} />
+                    <LoginButton source={s} />
+                  </>
+                )}
+              </div>
+            )
+          })}
         </div>
       </aside>
       <main ref={main}>
@@ -455,6 +479,7 @@ function App() {
             key={params.get('keyword')}
             keyword={params.get('keyword') || ''}
             category={params.get('type') || 'song'}
+            source={kind === 'search' ? parseSource(params.get('source')) : undefined}
           />
           <button
             className="preferences-link"
@@ -501,12 +526,19 @@ function App() {
       </nav>
       {track && <LyricsPage track={track} />}
       {panel === 'queue' && <QueuePanel />}
-      {panel === 'login' && <Login fromRoom={roomLogin} />}
+      {panel === 'login' &&
+        (loginSource === 'netease' ? (
+          <Suspense fallback={<Feedback error={null} />}>
+            <NeteaseLogin fromRoom={roomLogin} />
+          </Suspense>
+        ) : (
+          <Login fromRoom={roomLogin} />
+        ))}
       {panel === 'room' && (
         <RoomPanel
           onLogin={() => {
             setRoomLogin(true)
-            usePlayer.setState({ panel: 'login' })
+            openLogin('qq')
           }}
         />
       )}

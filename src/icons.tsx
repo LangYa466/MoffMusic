@@ -120,3 +120,16 @@ export function Glyph({ name, size = 20, filled = false }: { name: SymbolName; s
     </svg>
   )
 }
+
+export function PlatformMark({ source, size = 20 }: { source: 'qq' | 'netease'; size?: number }) {
+  return (
+    <img
+      aria-hidden="true"
+      src={source === 'qq' ? '/qq-music.svg' : '/netease-music.svg'}
+      alt=""
+      width={size}
+      height={size}
+      className="platform-mark"
+    />
+  )
+}

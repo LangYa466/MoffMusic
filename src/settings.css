@@ -545,6 +545,10 @@
   color: var(--berry);
   width: 21px;
 }
+.choice .platform-mark {
+  width: 21px;
+  height: 21px;
+}
 .welcome::backdrop {
   backdrop-filter: blur(12px);
   background: #18131e6b;

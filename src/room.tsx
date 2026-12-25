@@ -1,10 +1,11 @@
 import { Check, Copy, Link2, MessageSquareText, RefreshCw, Users, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { LoginRequired, time, type Song } from './catalog'
-import { Glyph } from './icons'
+import { Glyph, PlatformMark } from './icons'
 import { useText } from './language'
 import {
   canShare,
+  canStartRoom,
   closeRoom,
   createRoom,
   inviteLink,
@@ -27,7 +28,10 @@ function SongTitle({ track }: { track: Song }) {
     <>
       <Cover src={track.album.cover} eager />
       <div className="room-title">
-        <strong title={name}>{name}</strong>
+        <strong title={name}>
+          <PlatformMark source={track.source === 'netease' ? 'netease' : 'qq'} size={16} />
+          <span>{name}</span>
+        </strong>
         <small title={artists}>{artists || (track.duration ? time(track.duration) : tr('QQ 音樂'))}</small>
       </div>
     </>
@@ -59,7 +63,7 @@ function Lobby({ onLogin }: { onLogin: () => void }) {
     <div className="room-lobby">
       {login ? (
         <p>{tr('登入 QQ 音樂後，就能建立或加入房間。')}</p>
-      ) : canShare(track) ? (
+      ) : canStartRoom(track) ? (
         <div className="room-track">
           <SongTitle track={track} />
           <button className="accent" disabled={busy} onClick={create}>
@@ -71,13 +75,18 @@ function Lobby({ onLogin }: { onLogin: () => void }) {
           <div className="room-title">
             <strong>{tr('建立房間')}</strong>
             <small>
-              {tr(track?.local ? '本機歌曲無法分享，請選一首 QQ 音樂的歌。' : '先選一首 QQ 音樂的歌，再邀朋友一起聽。')}
+              {tr(track?.local ? '本機歌曲無法分享，請選一首 QQ 音樂或網易雲音樂的歌。' : '先選一首 QQ 音樂或網易雲音樂的歌，再邀朋友一起聽。')}
             </small>
           </div>
           <a className="room-pick" href="#search">
             {tr('去選歌')}
           </a>
         </div>
+      )}
+      {!login && canStartRoom(track) && track?.source === 'netease' && (
+        <p className="room-hint">
+          {tr('網易雲歌曲會先配對 QQ 音樂的對應版本，再放進房間；找不到對應版本時無法一起聽。')}
+        </p>
       )}
       <form onSubmit={submit} aria-busy={!!pending}>
         <label htmlFor="room-entry">{tr(login ? '已有邀請？可先貼在這裡' : '加入房間')}</label>

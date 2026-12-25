@@ -1,4 +1,9 @@
-export type Artist = { mid: string; name: string }
+export type Source = 'qq' | 'netease'
+export const sources: Record<Source, string> = { qq: 'QQ 音樂', netease: '網易雲音樂' }
+export function parseSource(raw: string | null): Source | undefined {
+  return raw === 'qq' || raw === 'netease' ? raw : undefined
+}
+export type Artist = { mid: string; name: string; source?: Source }
 export type Album = Artist & { cover: string; artist: string }
 export type Song = {
   id: number
@@ -11,9 +16,19 @@ export type Song = {
   duration: number
   subtitle: string
   published: string
+  source?: Source
+  vip?: boolean
   local?: { src: string; lyric: string; sidecars?: File[] }
 }
-export type Playlist = { id: string; name: string; cover: string; count?: number; owner: string; own: boolean }
+export type Playlist = {
+  id: string
+  name: string
+  cover: string
+  count?: number
+  owner: string
+  own: boolean
+  source?: Source
+}
 export type Group = 'daily' | 'guess' | 'radar'
 export const stations = { daily: '每日推薦', guess: '猜你喜歡', radar: '專屬雷達' }
 export const categories = { song: '歌曲', album: '專輯', singer: '歌手', playlist: '歌單' }
@@ -34,7 +49,7 @@ export function text(input: unknown): string {
     .replace(/&gt;/g, '>')
     .trim()
 }
-function image(url: unknown) {
+export function image(url: unknown) {
   return typeof url === 'string' ? url.replace(/^http:/, 'https:').replace(/^\/\//, 'https://') : ''
 }
 export function art(mid: string, artist = false) {
@@ -72,6 +87,10 @@ export function song(raw: Raw): Song {
     record.cover ||= art(record.mid)
   }
   record.name ||= text(t.albumName || t.albumname)
+  const pay = t.pay ?? raw.pay ?? {}
+  // QQ 只有 pay_play 代表「播放需要會員或購買」；price_track 只是單曲售價，免費能播的歌也常帶著它。
+  // 舊版 CGI（getAlbumInfo）用 payplay / timefree 這組名稱，要一起讀。
+  const gated = Number(pay.pay_play ?? pay.payplay) === 1 && Number(pay.time_free ?? pay.timefree) !== 1
   return {
     mid: t.mid || t.songmid || t.songMid,
     id: Number(t.id || t.songid || t.songId),
@@ -83,6 +102,7 @@ export function song(raw: Raw): Song {
     duration: Number(t.interval || t.duration || 0),
     subtitle: text(t.subtitle || t.subTitle),
     published: text(t.time_public || t.pubtime),
+    ...(gated ? { vip: true } : {}),
   }
 }
 export function songs(data: Raw[]): Song[] {
@@ -118,8 +138,10 @@ export function time(seconds: number) {
 }
 
 export class LoginRequired extends Error {
-  constructor() {
-    super('請登入 QQ 音樂，或重新掃碼更新登入狀態。')
+  readonly source: Source
+  constructor(source: Source = 'qq') {
+    super(`請登入 ${sources[source]}，或重新掃碼更新登入狀態。`)
+    this.source = source
   }
 }
 export class RoomRequestError extends Error {
@@ -130,9 +152,10 @@ export class RoomRequestError extends Error {
   }
 }
 class NoContent extends Error {}
-export function favoriteRequest({ id, mid, local }: Song, liked: boolean) {
+export function favoriteRequest({ id, mid, local, source }: Song, liked: boolean) {
+  const platform = source ?? 'qq'
   if (local || !Number.isSafeInteger(id) || id <= 0 || typeof mid !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(mid)) {
-    throw new Error('缺少有效的 QQ 音樂歌曲識別碼，無法變更喜歡狀態。')
+    throw new Error(`缺少有效的 ${sources[platform]}歌曲識別碼，無法變更喜歡狀態。`)
   }
   // QQ uses a fixed catalog write code, not the search or playlist result type.
   return { song: { id, mid, type: 0 }, liked }
@@ -152,13 +175,15 @@ export async function api(
     body: body ? JSON.stringify(body) : undefined,
     signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   })
-  if (response.status === 401) throw new LoginRequired()
+  const platform: Source = path.startsWith('/netease/') ? 'netease' : 'qq'
+  const label = sources[platform]
+  if (response.status === 401) throw new LoginRequired(platform)
   if (path.startsWith('/lyrics/') && !response.ok)
     throw new Error(response.status === 404 ? '這份歌詞已下架，請重新搜尋。' : '無法連線至 AMLL 歌詞庫，請稍後再試。')
   if (path === '/user/song/like' && response.status === 400) {
     throw new Error('QQ 音樂無法核對歌曲資料，請重新搜尋這首歌再試。')
   }
-  if (response.status === 422) throw new NoContent('QQ 音樂目前沒有提供這項內容。')
+  if (response.status === 422) throw new NoContent(`${label}目前沒有提供這項內容。`)
   if (path === '/search' && response.status === 502) {
     const failure = await response.json()
     if (failure.upstreamCode === 2001) throw new Error('QQ 音樂暫時拒絕這次搜尋，請稍後再試。')
@@ -167,7 +192,10 @@ export async function api(
     const failure = await response.json().catch(() => null)
     throw new RoomRequestError(failure?.code ?? response.status, failure?.message || '一起聽要求失敗，請稍後重試。')
   }
-  if (!response.ok) throw new Error(`QQ 音樂無法完成要求（${response.status}），請稍後重試。`)
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null)
+    throw new Error(failure?.error || `${label}無法完成要求（${response.status}），請稍後重試。`)
+  }
   return response.json()
 }
 export async function library({ signal }: { signal: AbortSignal }) {
@@ -286,18 +314,34 @@ export async function trackInfo(mid: string) {
   }
   return { track: song(data.track_info), fields }
 }
-export async function stream(track: Song, signal: AbortSignal, quality: string) {
-  if (track.local) return track.local.src
+export class PlaybackUnavailable extends Error {}
+export type Playback = { url: string; preview?: boolean; durationMs?: number }
+export async function stream(track: Song, signal: AbortSignal, quality: string, preview = false): Promise<Playback> {
+  if (track.local) return { url: track.local.src }
+  if (track.source === 'netease') {
+    const result = await api('/netease/url', { id: track.id, quality }, undefined, signal)
+    if (!result.url) throw new PlaybackUnavailable('網易雲音樂未提供播放連結。請確認會員權限與地區限制。')
+    return {
+      url: result.url,
+      ...(result.preview && { preview: true }),
+      ...(result.durationMs && { durationMs: result.durationMs }),
+    }
+  }
   const result = await api(
     '/getMusicPlay/' + track.mid,
     {
       quality,
+      ...(preview && { preview: 1 }),
       ...(track.mediaMid && { mediaId: track.mediaMid }),
     },
     undefined,
     signal,
   )
   const entry = result.data?.playUrl?.[track.mid]
-  if (!entry?.url) throw new Error('QQ 音樂未提供播放連結。請確認會員權限與地區限制。')
-  return image(entry.url)
+  if (!entry?.url) throw new PlaybackUnavailable('QQ 音樂未提供播放連結。請確認會員權限與地區限制。')
+  return {
+    url: image(entry.url),
+    ...(entry.preview && { preview: true }),
+    ...(entry.source?.trial?.durationMs && { durationMs: entry.source.trial.durationMs }),
+  }
 }

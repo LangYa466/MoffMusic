@@ -80,6 +80,23 @@ dialog.room {
 .room-title strong {
   font-weight: 650;
   font-size: 17px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.room-title strong .platform-mark {
+  flex: none;
+}
+.room-title strong span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.room .room-hint {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .room-title small {
   display: block;

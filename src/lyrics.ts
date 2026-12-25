@@ -2,13 +2,14 @@ import type { LyricLine } from '@applemusic-like-lyrics/core'
 import { parseLrcLike, parseLys, parseQrc, parseYrc } from '@applemusic-like-lyrics/lyric'
 import { TTMLParser, toAmllLyrics } from '@applemusic-like-lyrics/ttml'
 import { api, text, type Song } from './catalog.ts'
+import { lyric as neteaseLyric } from './netease.ts'
 
 type TimedLine = { start: number; words: string }
 export type LyricChoice = 'auto' | 'original' | number
 export type LyricSheet = {
   lines: LyricLine[]
   plain: string
-  source: 'AMLL' | 'QQ 音樂' | '本機'
+  source: 'AMLL' | 'QQ 音樂' | '網易雲音樂' | '本機'
   authors?: string
   choice: LyricChoice
 }
@@ -276,7 +277,7 @@ export async function lyrics(
   onOriginal?: (sheet: LyricSheet) => void,
 ): Promise<LyricSheet> {
   signal.throwIfAborted()
-  if (typeof choice === 'number' || (!track.local && choice === 'auto')) {
+  if (typeof choice === 'number' || (!track.local && track.source !== 'netease' && choice === 'auto')) {
     // Start QQ first. An exact match can still succeed if QQ is slow or unavailable.
     const original = choice === 'auto' ? qqLyrics(track, signal, choice) : undefined
     let matching = true
@@ -345,6 +346,11 @@ export async function lyrics(
     const input = track.local.lyric
     const lines = parseLyrics(input, '', track.duration)
     return { lines, plain: lines.length ? '' : plain || text(input), source: '本機', choice }
+  }
+  if (track.source === 'netease') {
+    const { lrc, yrc, tlyric, romalrc } = await neteaseLyric(String(track.id), signal)
+    const lines = parseLyrics(yrc || lrc, tlyric, track.duration, romalrc)
+    return { lines, plain: lines.length ? '' : text(lrc), source: '網易雲音樂', choice }
   }
   return qqLyrics(track, signal, choice)
 }

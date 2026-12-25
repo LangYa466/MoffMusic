@@ -22,8 +22,8 @@ async function replaceFile(directory, file, bytes) {
   }
 }
 
-export function createAccountStore(directory, safeStorage) {
-  const file = join(directory, 'account.enc')
+export function createAccountStore(directory, safeStorage, name = 'account.enc') {
+  const file = join(directory, name)
 
   async function requireEncryption() {
     if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Encryption unavailable')
