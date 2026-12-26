@@ -187,7 +187,7 @@ export class RoomRequestError extends Error {
     this.code = code
   }
 }
-class NoContent extends Error {}
+export class NoContent extends Error {}
 export function favoriteRequest({ id, mid, local, source }: Song, liked: boolean) {
   const platform = source ?? 'qq'
   if (

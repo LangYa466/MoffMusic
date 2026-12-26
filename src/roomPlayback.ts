@@ -111,6 +111,10 @@ usePlayer.subscribe((player, previous) => {
 
 useRoom.subscribe((room, previous) => {
   if (room.joined !== previous.joined) window.roomActive?.(room.joined)
+  if (room.playlist !== previous.playlist && room.joined && usePlayer.getState().panel !== 'room') {
+    if (room.playlist?.phase === 'preview') usePlayer.setState({ notice: '歌單已配對，請開啟一起聽確認。' })
+    if (room.playlist?.phase === 'failed') usePlayer.setState({ notice: room.playlist.message })
+  }
   if (room.error && room.error !== previous.error && previous.joined && usePlayer.getState().panel !== 'room') {
     usePlayer.setState({ notice: room.error })
   } else if (

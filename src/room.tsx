@@ -5,9 +5,11 @@ import { LoginRequired, time, type Song } from './catalog'
 import { Glyph } from './icons'
 import { useText } from './language'
 import {
+  cancelPlaylist,
   canShare,
   canStartRoom,
   closeRoom,
+  confirmPlaylist,
   createRoom,
   inviteLink,
   inviteShareText,
@@ -36,13 +38,61 @@ function SongTitle({ track }: { track: Song }) {
   )
 }
 
+function PlaylistStatus() {
+  const tr = useText()
+  const status = useRoom((s) => s.playlist)
+  if (!status) return null
+  if (status.phase === 'failed') {
+    return (
+      <div className="room-import">
+        <p role="alert">{tr(status.message)}</p>
+        <button onClick={cancelPlaylist}>{tr('關閉訊息')}</button>
+      </div>
+    )
+  }
+  const { available, done, total, overLimit } = status
+  const matching = status.phase === 'matching'
+  const preview = status.phase === 'preview'
+  return (
+    <div className="room-import">
+      <div>
+        <strong role={matching ? undefined : 'status'}>
+          {tr(matching ? `配對 QQ 音樂版本 ${done}/${total}` : `${available} 首可一起聽，略過 ${total - available} 首`)}
+        </strong>
+        {matching && <progress aria-label={tr('歌單配對進度')} value={done} max={total} />}
+        {overLimit > 0 && <p>{tr(`房間上限 1,000 首，另有 ${overLimit} 首未處理。`)}</p>}
+        {preview && (
+          <p>
+            {tr(status.shuffle ? '將取代房間歌單並隨機播放。' : `將取代房間歌單，先播《${status.tracks[0].name}》。`)}
+          </p>
+        )}
+      </div>
+      <div className="room-row">
+        <button onClick={cancelPlaylist}>{tr(matching ? '取消配對' : preview ? '取消' : '知道了')}</button>
+        {preview && (
+          <button className="accent" onClick={confirmPlaylist}>
+            {tr('取代並播放')}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function Lobby({ onLogin }: { onLogin: () => void }) {
   const tr = useText()
   const account = useAccount('qq')
   const track = usePlayer((s) => s.tracks[s.index])
   const tracks = usePlayer((s) => s.tracks)
   const mixed = useMemo(() => tracks.some((item) => item.source === 'netease' && !item.local), [tracks])
-  const { pending, error, draft, needsLogin } = useRoom()
+  const { pending, error, draft, needsLogin, playlist } = useRoom()
+  useEffect(
+    () => () => {
+      const state = useRoom.getState()
+      if (state.pending === 'create' && state.playlist?.phase === 'matching') cancelPlaylist()
+    },
+    [],
+  )
   const input = useRef<HTMLInputElement>(null)
   const login = needsLogin || account.error instanceof LoginRequired || (account.isSuccess && !account.data)
   const busy = !!pending || account.isPending
@@ -54,7 +104,7 @@ function Lobby({ onLogin }: { onLogin: () => void }) {
   }
   function create() {
     const { tracks, index, position, playing, mode, shuffle } = usePlayer.getState()
-    void createRoom({ songs: tracks, index, position, playing, mode, shuffle })
+    void createRoom({ songs: tracks, index, position, playing, mode, shuffle, playback: usePlayer.getState })
   }
   function edit(value: string) {
     useRoom.setState({ draft: value, error: '' })
@@ -87,14 +137,16 @@ function Lobby({ onLogin }: { onLogin: () => void }) {
           </a>
         </div>
       )}
-      {!login && canStartRoom(track) && mixed && (
-        <p className="room-hint">
-          {tr(
-            track.source === 'netease'
-              ? '建立房間時會先找這首歌的 QQ 音樂版本。其他網易雲歌曲只會加入已配對的版本。'
-              : '房間歌單只會加入 QQ 音樂歌曲和已配對的網易雲歌曲。',
-          )}
-        </p>
+      {playlist?.phase === 'matching' ? (
+        <PlaylistStatus />
+      ) : (
+        !login &&
+        canStartRoom(track) &&
+        mixed && (
+          <p className="room-hint">
+            {tr('建立時會依序配對 QQ 音樂版本，略過本機歌曲和無法確認版本的歌。最多加入 1,000 首。')}
+          </p>
+        )
       )}
       <form onSubmit={submit} aria-busy={!!pending}>
         <label htmlFor="room-entry">{tr(login ? '已有邀請？可先貼在這裡' : '加入房間')}</label>
@@ -355,6 +407,7 @@ function ActiveRoom() {
         </button>
       </div>
       <fieldset className="room-body" disabled={leaving}>
+        <PlaylistStatus />
         {playing ? <RoomPlayback track={playing} /> : <p>{tr('房間還沒有歌曲。收起視窗後選一首歌，就能一起播放。')}</p>}
         <Invitation key={`${session}:${playing?.id}:${inviterUin}`} />
         <RoomQueue tracks={queue} index={queueIndex} />

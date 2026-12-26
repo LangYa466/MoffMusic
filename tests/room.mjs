@@ -19,6 +19,14 @@ const tracks = ['海邊的早晨', '飛行日記', 'Evening Light', '星空', 'A
   }),
 )
 const url = 'https://c6.y.qq.com/base/fcgi-bin/u?__=example'
+const cloudList = ['Only on NetEase', tracks[2].name, tracks[0].name].map((name, i) => ({
+  id: 101 + i,
+  name,
+  ar: tracks[0].singer,
+  dt: duration * 1000,
+}))
+const searches = []
+const gate = Promise.withResolvers()
 const audio = wave(duration)
 const id = 'LUGC0000Example'
 let songID = 1
@@ -91,6 +99,14 @@ async function client(host) {
       return route.fulfill({ json: { code: 803 } })
     }
     if (path === '/api/user/daily-songs') return route.fulfill({ json: { songs: tracks, more: false } })
+    if (path === '/api/netease/collection') return route.fulfill({ json: { name: '雲端歌單', tracks: cloudList } })
+    if (path === '/api/netease/url') return route.fulfill({ json: { url: '/room.wav' } })
+    if (path === '/api/search') {
+      const keyword = searchParams.get('keyword')
+      searches.push(keyword)
+      if (keyword.startsWith('Only on NetEase')) await gate.promise
+      return route.fulfill({ json: { items: tracks.filter((track) => keyword.startsWith(track.name)) } })
+    }
     if (path.startsWith('/api/getMusicPlay/')) {
       const mid = path.split('/').at(-1)
       const track = tracks.find((track) => track.mid === mid)
@@ -109,7 +125,10 @@ async function client(host) {
     const body = request.postDataJSON()
     switch (path.split('/').at(-1)) {
       case 'create':
+        order = body.songInfos.map((track) => track.songID)
         songID = body.songPlaying.songID
+        songOffset = 0
+        playStatus = 0
         return ok({ entryInfo: snapshot(true) })
       case 'resolve':
         if (body.text !== url) errors.push('Share URL not extracted')
@@ -297,12 +316,62 @@ try {
   console.log(
     `Room: remote pause observed in ${pauseMs}ms; 0:58 resume, queue, mode, conflict and natural advance passed`,
   )
+  await operate(host, 3, () => click(host, '暫停'))
+  await playing(guest, tracks[3].name, 'paused')
+  await click(host, '收起視窗')
+  const cloudPage = `${base}/#playlist?source=netease&id=99`
+  await host.goto(cloudPage)
+  await host.getByRole('heading', { name: '雲端歌單' }).waitFor()
+  const playAll = host.getByRole('button', { name: '全部播放', exact: true })
+  const beforeImport = actions.length
+  await playAll.click()
+  await room(host).getByRole('progressbar').waitFor()
+  await shot(host, 'matching')
+  gate.resolve()
+  await room(host).getByText('2 首可一起聽，略過 1 首').waitFor()
+  await click(host, '取消')
+  await click(host, '收起視窗')
+  await host.setViewportSize({ width: 360, height: 700 })
+  await playAll.click()
+  await room(host).getByText('2 首可一起聽，略過 1 首').waitFor()
+  await shot(host, 'import')
+  assert.equal(actions.length, beforeImport, 'previews and cancellation do not mutate the room')
+  await operate(host, 1, () => click(host, '取代並播放'))
+  await playing(host, tracks[2].name, 'playing')
+  await playing(guest, tracks[2].name, 'playing')
+  assert.deepEqual(order, [3, 1])
+  await room(guest).getByRole('listitem').nth(2).waitFor({ state: 'detached' })
+  assert.equal(await room(guest).getByRole('listitem').count(), 2)
+  await operate(host, 4, () => slider.press('End'))
+  await playing(guest, tracks[0].name, 'playing')
+  await click(host, '收起視窗')
+  await host.locator('main').getByRole('button', { name: '隨機播放', exact: true }).click()
+  await room(host).getByText('將取代房間歌單並隨機播放。').waitFor()
+  await operate(host, 6, () => click(host, '取代並播放'))
+  await guest.locator('footer [title="隨機播放"][aria-pressed=true]').waitFor({ state: 'attached' })
+  assert.deepEqual(order, [3, 1])
+  console.log('Room: NetEase playlist preview, cancellation, replacement and automatic advance passed')
   await click(guest, '離開房間')
   await room(guest).getByRole('alert').waitFor()
   await click(guest, '離開房間')
   await field.waitFor()
   await click(host, '關閉房間')
   await click(host, '取消')
+  await click(host, '關閉房間')
+  await click(host, '確定關閉')
+  await room(host).getByRole('textbox', { name: '加入房間' }).waitFor()
+  const beforeReload = searches.length
+  await host.reload()
+  await host.locator('html[data-language-ready="zh-TW"]').waitFor()
+  await playAll.click()
+  await playing(host, cloudList[0].name, 'playing')
+  await open(host)
+  await click(host, '建立房間')
+  await room(host).getByText('2 首可一起聽，略過 1 首').waitFor()
+  await playing(host, tracks[2].name, 'playing')
+  assert.deepEqual(order, [3, 1])
+  assert.deepEqual(searches.slice(beforeReload), ['Only on NetEase 小樂團'], 'only successful matches survive restart')
+  await shot(host, 'matched')
   await click(host, '關閉房間')
   await click(host, '確定關閉')
   await room(host).getByRole('textbox', { name: '加入房間' }).waitFor()

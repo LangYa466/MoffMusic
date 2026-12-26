@@ -6,7 +6,7 @@ import { LoginRequired, songKey, sources, time, type Artist, type Playlist, type
 import { Like } from './favorites'
 import { Glyph, PlatformMark } from './icons'
 import { useText } from './language'
-import { useRoom } from './listen'
+import { preparePlaylist, useRoom } from './listen'
 import { enqueue, move, play, remove, setShuffle, usePlayer, type StationSource } from './player'
 
 export function link(kind: string, id: string, name = '', cover = '', source?: Source) {
@@ -258,6 +258,11 @@ export function TrackSection({
   }, [tracks, filter, tr])
   const continuation = visible === tracks ? source : undefined
   function start(shuffle: boolean) {
+    if (useRoom.getState().joined) {
+      usePlayer.setState({ panel: 'room' })
+      void preparePlaylist(visible, shuffle)
+      return
+    }
     setShuffle(shuffle)
     void play(visible, shuffle ? Math.floor(Math.random() * visible.length) : 0, [], true, continuation)
   }
@@ -266,7 +271,7 @@ export function TrackSection({
       <div className="line track-actions">
         <button className="accent" disabled={!visible.length} onClick={() => start(false)}>
           <Glyph name="play" size={15} />
-          全部播放
+          {tr('全部播放')}
         </button>
         <button className="mix" disabled={!visible.length} onClick={() => start(true)}>
           <Glyph name="shuffle" size={17} />

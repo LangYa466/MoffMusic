@@ -88,6 +88,43 @@ dialog.room {
   font-size: 13px;
   line-height: 1.5;
 }
+.room-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--shelf);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.room-lobby .room-import {
+  margin: 14px 0 0;
+}
+.room-import > :first-child {
+  flex: 1 1 208px;
+  min-width: 0;
+}
+.room-import .room-row {
+  margin-left: auto;
+}
+.room-import p {
+  text-wrap: pretty;
+}
+.room-import button {
+  min-height: 40px;
+}
+.room-import progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: 5px;
+  accent-color: var(--berry);
+}
 .room-title small {
   display: block;
   margin-top: 4px;
