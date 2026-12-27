@@ -950,6 +950,27 @@ test('a minute paused at 0:58 resumes at 0:58 and fresh samples do not double co
   assert.equal(useRoom.getState().playing.duration, 205)
 })
 
+test('a background heartbeat keeps the rejected operation visible until the next successful control', async (t) => {
+  const songList = [{ songID: 4830342 }, { songID: 2 }]
+  let paused = false
+  roomApi(t, (action, body) => {
+    if (body.cmd === 4) return Response.json({ code: 10003, message: 'conflict' }, { status: 409 })
+    if (body.cmd === 3) paused = true
+    return { songList, songInfo: { ...playingSongInfo(), playStatus: paused ? 0 : 1 } }
+  })
+  await joinRoom('conflict')
+  await settle()
+  reportAction({ type: 'song', song: useRoom.getState().queue[1] })
+  await settle()
+  await refreshRoom()
+  assert.equal(useRoom.getState().playing.id, 4830342)
+  assert.match(useRoom.getState().error, /未接受這次操作/)
+  reportAction({ type: 'pause' })
+  await settle()
+  assert.equal(useRoom.getState().playingFlag, false)
+  assert.equal(useRoom.getState().error, '')
+})
+
 test('a guest loads the shared playlist, selects an indexed occurrence and recovers a concurrent advance', async (t) => {
   const commands = []
   let active = 0

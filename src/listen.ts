@@ -257,7 +257,8 @@ function applyRoom(source: RoomData, acknowledged = false, full = false, recover
 }
 
 function roomPatch(state: RoomState, source: RoomData, acknowledged: boolean, full: boolean) {
-  const patch: Partial<RoomState> = { error: '' }
+  // A successful poll does not mean a rejected playback command was accepted.
+  const patch: Partial<RoomState> = acknowledged ? { error: '' } : {}
   const now = Date.now()
   const mediaVersion = Number(source.mediaVersion)
   const freshList = !Number.isFinite(mediaVersion) || mediaVersion >= state.mediaVersion
@@ -685,6 +686,7 @@ export async function refreshRoom(forceQueue = false) {
   try {
     const data = await call('heartbeat', { showID: room })
     if (!current()) return
+    if (failures || forceQueue) setRoom({ error: '' })
     applyRoom(data)
     if (!current()) return
     const state = roomState()
@@ -696,6 +698,7 @@ export async function refreshRoom(forceQueue = false) {
         const media = await call('songOper', { showID: room, cmd: 0 })
         if (!current()) return
         lastMediaAt = Date.now()
+        if (mediaRetryAt) setRoom({ error: '' })
         mediaRetryAt = 0
         applyRoom(media, false, true)
       } catch (error) {
