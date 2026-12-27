@@ -38,6 +38,7 @@ import { usePlayer } from './player'
 import { useText } from './language'
 import { PlatformMark } from './icons'
 import { useLocalLikes } from './local-likes'
+import { platforms } from './source'
 import { useSearchHistory } from './search-history'
 import { Artists, Cover, Feedback, link, playlistLink, TrackList, TrackSection } from './shared'
 
@@ -280,17 +281,67 @@ export function Radio({ group, source }: { group: Group; source?: Source }) {
     </>
   )
 }
-function LocalLikes() {
+function LikedSongs({ source, local }: { source?: Source; local: boolean }) {
   const tr = useText()
-  const items = useLocalLikes((s) => s.items)
+  const qq = useAccount('qq')
+  const cloud = useAccount('netease')
+  const saved = useLocalLikes((s) => s.items)
+  const [preferred] = useState(() => {
+    const { tracks, index } = usePlayer.getState()
+    const track = tracks[index]
+    return track && !track.local ? (track.source ?? 'qq') : undefined
+  })
+  const loggedIn = platforms.filter((platform) => (platform === 'qq' ? qq.id : cloud.id))
+  const device = local || !loggedIn.length
+  const available = device
+    ? platforms.filter((platform) => saved.some((s) => (s.source ?? 'qq') === platform))
+    : loggedIn
+  const choice = source ?? preferred ?? (device ? saved[0]?.source : undefined) ?? 'qq'
+  const selected = available.includes(choice) ? choice : available[0]
+  const items = useMemo(
+    () => (device ? saved.filter((s) => (s.source ?? 'qq') === selected) : []),
+    [device, saved, selected],
+  )
+  if (!local && !loggedIn.length && (qq.isPending || cloud.isPending)) return <Feedback error={null} />
   return (
     <>
-      <h1>{tr('我喜歡')}</h1>
-      <p>{tr('只儲存在這台裝置，不會同步到平台的紅心歌單。')}</p>
-      {items.length ? (
-        <TrackSection tracks={items} />
+      <div className="line likes-heading">
+        <h1>{tr(local ? '本機收藏' : '我喜歡')}</h1>
+        {!!loggedIn.length && <a href={local ? '#likes' : '#likes?local=1'}>{tr(local ? '我喜歡' : '本機收藏')}</a>}
+      </div>
+      {available.length > 1 ? (
+        <div className="filters source-filters" role="group" aria-label={tr('音樂來源')}>
+          {available.map((platform) => (
+            <a
+              key={platform}
+              href={`#likes?${device ? 'local=1&' : ''}source=${platform}`}
+              className={selected === platform ? 'active' : ''}
+              aria-current={selected === platform || undefined}
+            >
+              <PlatformMark source={platform} size={16} />
+              {tr(sources[platform])}
+            </a>
+          ))}
+        </div>
       ) : (
-        <p className="feedback">{tr('按歌曲的紅心，選擇「資料庫（我喜歡）」來收藏歌曲。')}</p>
+        selected && (
+          <div className="likes-provider">
+            <PlatformMark source={selected} size={16} />
+            {tr(sources[selected])}
+          </div>
+        )
+      )}
+      {device ? (
+        <>
+          <p>{tr('只儲存在這台裝置，不會同步到平台的紅心歌單。')}</p>
+          {items.length ? (
+            <TrackSection tracks={items} />
+          ) : (
+            <p className="feedback">{tr('按歌曲旁的紅心，選擇「本機收藏」來儲存歌曲。')}</p>
+          )}
+        </>
+      ) : (
+        <HeartTracks key={selected} source={selected} />
       )}
     </>
   )
@@ -375,13 +426,22 @@ function MyPlaylists() {
     </>
   )
 }
-export function Library({ liked }: { liked: boolean }) {
-  return liked ? <LocalLikes /> : <MyPlaylists />
+export function Library({ liked, source, local }: { liked: boolean; source?: Source; local: boolean }) {
+  return liked ? <LikedSongs source={source} local={local} /> : <MyPlaylists />
+}
+function HeartTracks({ source }: { source: Source }) {
+  const likes = useLikes(source)
+  if (!likes.data) return <Feedback error={likes.error} retry={likes.refetch} />
+  return (
+    <>
+      {likes.error && <Feedback error={likes.error} retry={likes.refetch} />}
+      <TrackSection tracks={likes.data} />
+    </>
+  )
 }
 export function HeartPlaylist({ source }: { source: Source }) {
   const tr = useText()
   const account = useAccount(source)
-  const likes = useLikes(source)
   const name = account.data?.nickname || account.data?.nick || ''
   return (
     <>
@@ -390,13 +450,8 @@ export function HeartPlaylist({ source }: { source: Source }) {
         <div className="login-options">
           <LoginButton source={source} />
         </div>
-      ) : !likes.data ? (
-        <Feedback error={likes.error} retry={likes.refetch} />
       ) : (
-        <>
-          {likes.error && <Feedback error={likes.error} retry={likes.refetch} />}
-          <TrackSection tracks={likes.data} />
-        </>
+        <HeartTracks source={source} />
       )}
     </>
   )
@@ -566,6 +621,7 @@ export function SearchBar({
       onSubmit={(e) => {
         e.preventDefault()
         const value = query.trim()
+        if (window.MoffAndroid) e.currentTarget.querySelector('input')?.blur()
         if (!value) {
           location.hash = searchLink('', category, source)
           return

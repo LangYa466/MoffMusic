@@ -3,7 +3,7 @@ import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'reac
 import { LoginButton } from './accounts'
 import { ActionPopover } from './ActionPopover'
 import { LoginRequired, songKey, sources, time, type Artist, type Playlist, type Song, type Source } from './catalog'
-import { Like } from './favorites'
+import { Like, TransferAction } from './favorites'
 import { Glyph, PlatformMark } from './icons'
 import { useText } from './language'
 import { preparePlaylist, useRoom } from './listen'
@@ -79,6 +79,7 @@ function TrackActions({ track }: { track: Song }) {
             <ListEnd size={18} />
             {tr('加入播放列表')}
           </button>
+          <TransferAction track={track} />
           <a role="menuitem" href={link('song', track.mid, track.name, '', track.source)}>
             <Info size={17} />
             {tr('歌曲介紹')}

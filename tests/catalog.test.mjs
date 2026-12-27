@@ -44,6 +44,34 @@ test('QQ names and links survive sparse artist credits and alternate playlist ow
   assert.equal(playlist({ host_nick: 'Host' }).owner, 'Host')
 })
 
+test('QQ keeps the owned folder metadata and never promotes a followed page to a write target', async (t) => {
+  await catalogServer(t)
+  t.mock.method(globalThis, 'fetch', async (url) =>
+    Response.json(
+      url.searchParams.get('favoriteOffset') === '0'
+        ? {
+            playlist: [
+              { tid: 17, name: 'Public' },
+              { tid: 17, dirId: 2, basic: { name: 'Private' }, moffOwned: true },
+              { tid: 20, dirId: 2, dirName: 'Followed on first page' },
+              { tid: 18, dirId: 201, basic: { name: 'Heart' } },
+            ],
+            nextFavoriteOffset: 1,
+          }
+        : { playlist: [{ tid: 19, dirId: 3, dirName: 'Followed' }] },
+    ),
+  )
+  const lists = await library({ signal: AbortSignal.timeout(5000) })
+  assert.deepEqual(
+    lists.map(({ id, name, writable }) => [id, name, writable]),
+    [
+      ['17', 'Private', true],
+      ['20', 'Followed on first page', false],
+      ['19', 'Followed', false],
+    ],
+  )
+})
+
 async function catalogServer(t) {
   const directory = mkdtempSync(join(tmpdir(), 'moff-catalog-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -376,7 +404,7 @@ test('catalog pages follow upstream cursors even when entries are skipped', asyn
             null,
             { tid: 5, dirid: 3, dirname: ' ' },
             { tid: 4, dirid: 201, dirname: 'Likes' },
-            { tid: 5, dirid: 3, dirname: 'Private' },
+            { tid: 5, dirid: 3, dirname: 'Private', moffOwned: true },
             { tid: 5, name: 'Public' },
           ],
         })

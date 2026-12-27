@@ -133,16 +133,21 @@ export function songs(data: Raw[]): Song[] {
   }
   return tracks
 }
+function directoryId(raw: Raw) {
+  return Number(raw.dirId ?? raw.dirid ?? raw.basic?.dirId ?? raw.basic?.dirid)
+}
 export function playlist(raw: Raw, library = false): Playlist {
   const p = raw.basic || raw
-  const dirId = Number(p.dirId ?? p.dirid)
-  const dirType = p.dirType ?? p.dirtype
-  const own = library && !!(p.dirName || p.dirname) && dirId > 0
+  const dirId = directoryId(raw)
+  const dirType = raw.dirType ?? raw.dirtype ?? p.dirType ?? p.dirtype
+  const tid = raw.tid || p.tid
+  const dirName = raw.dirName || raw.dirname || p.dirName || p.dirname
+  const own = library && dirId > 0 && !!(dirName || (tid && dirId < 200))
   const creator = p.creator || p.creatorInfo || p.creator_info
   const count = Number(p.songNum ?? p.songnum ?? p.song_cnt ?? p.total_song_num ?? p.song_count)
   return {
-    id: String(p.tid || p.dissid || p.dissId || p.disstid || p.dissid_str || p.id || ''),
-    name: text(p.dirName || p.dirname || p.dissname || p.dissName || p.title || p.name || p.diss_name),
+    id: String(tid || p.dissid || p.dissId || p.disstid || p.dissid_str || p.id || ''),
+    name: text(dirName || p.dissname || p.dissName || p.title || p.name || p.diss_name),
     count: Number.isSafeInteger(count) && count >= 0 ? count : undefined,
     cover: image(
       p.bigpicUrl ||
@@ -165,7 +170,12 @@ export function playlist(raw: Raw, library = false): Playlist {
       text(p.author),
     own,
     writable:
-      own && Number.isInteger(dirId) && dirId < 200 && (dirType === undefined || dirType === 0 || dirType === '0'),
+      own &&
+      Number.isInteger(dirId) &&
+      dirId < 200 &&
+      Number.isSafeInteger(Number(tid)) &&
+      Number(tid) > 0 &&
+      (dirType === undefined || dirType === 0 || dirType === '0'),
   }
 }
 export function time(seconds: number) {
@@ -222,6 +232,11 @@ export async function api(
   if (response.status === 401) throw new LoginRequired(platform)
   if (path.startsWith('/lyrics/') && !response.ok)
     throw new Error(response.status === 404 ? '這份歌詞已下架，請重新搜尋。' : '無法連線至 AMLL 歌詞庫，請稍後再試。')
+  if (path === '/user/playlist/create' && !response.ok) {
+    const failure = await response.json().catch(() => null)
+    if (failure?.writeAttempted) throw new Error('無法確認歌單是否已建立，請先重新整理歌單，避免重複建立。')
+    if (response.status === 400) throw new Error('歌單名稱須為 1 至 20 字，不能含控制字元。')
+  }
   if (path === '/user/song/like' && response.status === 400) {
     throw new Error('QQ 音樂無法核對歌曲資料，請重新搜尋這首歌再試。')
   }
@@ -246,10 +261,12 @@ export async function library({ signal }: { signal: AbortSignal }) {
   while (true) {
     const data = await api('/user/playlist', { favoriteOffset: offset }, undefined, signal)
     for (const raw of data.playlist) {
-      if (!raw) continue
-      const item = playlist(raw, true)
-      const p = raw.basic || raw
-      if (item.id && item.name && Number(p.dirId ?? p.dirid) !== 201 && !items.has(item.id)) items.set(item.id, item)
+      if (!raw || directoryId(raw) === 201) continue
+      // QQ merges created and followed playlists on the first page. Both may have a dirId.
+      const item = playlist(raw, raw.moffOwned === true)
+      if (!item.id || !item.name) continue
+      const previous = items.get(item.id)
+      if (!previous || (!previous.writable && item.writable)) items.set(item.id, item)
     }
     if (!(data.nextFavoriteOffset > offset)) return [...items.values()]
     offset = data.nextFavoriteOffset

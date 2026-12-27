@@ -37,7 +37,7 @@ function cached(track: Song, target: Source) {
 const edition =
   /\b(live|remix|mix|instrumental|acoustic|cover|demo|remaster(?:ed)?|karaoke|edit|version)\b|伴奏|現場|现场|翻唱|純音樂|纯音乐|版/i
 
-/** A false positive here can write a different recording into a user's library. */
+/** Room imports and playlist transfers must identify the same recording. */
 export async function matchTrack(track: Song, target: Source, signal?: AbortSignal): Promise<Song | undefined> {
   signal?.throwIfAborted()
   if (track.local || !Number.isSafeInteger(track.id) || track.id <= 0) return undefined

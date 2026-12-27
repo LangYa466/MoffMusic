@@ -10,6 +10,7 @@ page.setDefaultTimeout(6000)
 const errors = []
 page.on('pageerror', (error) => errors.push(error.message))
 const writes = []
+let qqLists = [{ dirId: 2, dirName: 'Evening', tid: 42, songNum: 1 }]
 const qq = {
   id: 101,
   mid: 'q101',
@@ -83,11 +84,24 @@ try {
       case '/api/login/refresh':
         return json({ code: 200 })
       case '/api/user/liked-songs':
-        return json({ songs: [] })
+        return json({ songs: [{ ...qq, id: 900, mid: 'onlyqq', name: 'QQ saved' }] })
       case '/api/user/playlist':
-        return json({ playlist: [{ dirId: 2, dirName: 'Evening', tid: 42, songNum: 1 }] })
+        return json({
+          playlist: [...qqLists.map((p) => ({ ...p, moffOwned: true })), { tid: 51, dirName: 'Read only', dirId: 2 }],
+        })
+      case '/api/user/playlist/create': {
+        const { name } = req.postDataJSON()
+        writes.push([url.pathname, name])
+        const tid = name === 'Empty' ? 44 : 43
+        qqLists.push({ dirId: 3, dirName: name, tid, songNum: 0 })
+        return json({ code: 200, tid, name, verified: true })
+      }
       case '/api/search':
         return json({ items: [qq] })
+      case '/api/getMusicPlay/q101':
+        return json({ data: { playUrl: { q101: { url: '/tone.wav' } } } })
+      case '/api/getLyric':
+        return json({ response: { lyric: '[00:00]Evening' } })
       case '/api/netease/search':
         searchCount++
         return json({ items: [ne] })
@@ -104,12 +118,13 @@ try {
         signedIn = false
         return json({ code: 200 })
       case '/api/netease/likes':
-        return json({ tracks: [] })
+        return json({ tracks: [{ ...ne, id: 900, name: 'Cloud saved' }] })
       case '/api/netease/library':
         return json({ playlists: [list, { ...list, id: 44, name: 'Following', own: false }] })
       case '/api/netease/playlist/tracks':
       case '/api/user/playlist/tracks':
         writes.push([url.pathname, req.postDataJSON()])
+        if (req.postDataJSON().tid === '44') return route.fulfill({ status: 502, json: {} })
         return json({ code: 200, changed: true, added: true })
       case '/api/netease/like':
         writes.push([url.pathname, req.postDataJSON()])
@@ -175,16 +190,21 @@ try {
   await page.keyboard.press('Escape')
   const before = searchCount
   await qqRow.locator('.favorite').press('Enter')
-  await menu.getByText('網易雲音樂', { exact: true }).click()
-  const match = menu.getByRole('button', { name: '搜尋對應版本', exact: true })
-  await match.waitFor()
+  await menu.getByText('Evening').waitFor()
+  assert.equal(await menu.locator('.favorite-source').textContent(), 'QQ 音樂')
+  assert.equal(await menu.getByText('網易雲音樂').count(), 0)
+  assert.equal(await menu.getByText(list.name).count(), 0)
   assert.equal(searchCount, before)
-  await match.click()
-  await menu.getByText(/配對版本：Blue Hour/).waitFor()
+  await menu.getByText('本機收藏').click()
+  await neRow.locator('.favorite').click()
+  await menu.getByText(list.name).waitFor()
+  assert.equal(await menu.locator('.favorite-source').textContent(), '網易雲音樂')
+  assert.equal(await menu.getByText('QQ 音樂').count(), 0)
+  assert.equal(await menu.getByText('Evening').count(), 0)
   assert.equal(await menu.getByText('Following').count(), 0)
   assert.deepEqual(writes, [])
   await withinScreen(menu)
-  await shot('match')
+  await shot('netease')
   await menu.getByText(list.name).click()
   await page.getByText(`已加入「${list.name}」`).waitFor()
   assert.deepEqual(writes, [['/api/netease/playlist/tracks', { id: ne.id, playlistId: list.id }]])
@@ -192,17 +212,78 @@ try {
   await menu.getByText('紅心歌單').click()
   await neRow.locator('.liked').waitFor()
   assert.deepEqual(writes[1], ['/api/netease/like', { id: ne.id, liked: true }])
-  await neRow.locator('.favorite').click()
-  await menu.getByText('QQ 音樂', { exact: true }).click()
-  await match.click()
+  await qqRow.locator('.favorite').click()
   await menu.getByText('Evening').click()
   await page.getByText('已加入「Evening」').waitFor()
   assert.deepEqual(writes[2], ['/api/user/playlist/tracks', { tid: '42', op: 'add', songs: [{ id: qq.id, type: 0 }] }])
+  const transfer = page.locator('dialog.transfer')
+  await qqRow.locator('.row-menu').click()
+  await page.getByRole('menuitem', { name: '加入 網易雲音樂 歌單' }).click()
+  await transfer.getByText(/配對版本：Blue Hour/).waitFor()
+  assert.ok(await transfer.getByText('已在紅心歌單').isDisabled())
+  assert.equal(writes.length, 3)
+  await transfer.getByText(list.name).click()
+  await page.getByText(`已加入「${list.name}」`).waitFor()
+  await neRow.locator('.row-menu').click()
+  await page.getByRole('menuitem', { name: '加入 QQ 音樂 歌單' }).click()
+  await transfer.getByText('Evening').click()
+  await page.getByText('已加入「Evening」').waitFor()
+  assert.deepEqual(writes.splice(3), [
+    ['/api/netease/playlist/tracks', { id: ne.id, playlistId: list.id }],
+    ['/api/user/playlist/tracks', { tid: '42', op: 'add', songs: [{ id: qq.id, type: 0 }] }],
+  ])
+  await qqRow.locator('.thumb').click()
+  await page.getByTitle('暫停', { exact: true }).waitFor()
+  await page.getByTitle('播放中', { exact: true }).click()
+  const stage = page.locator('.stage')
+  await stage.locator('.favorite').click()
+  await menu.getByText('QQ 音樂', { exact: true }).waitFor()
+  await menu.getByText('Evening').waitFor()
+  qqLists = []
+  await menu.getByText('重新整理歌單').click()
+  await menu.getByText('還沒有可加入的自建歌單。').waitFor()
+  assert.equal(await menu.getByText('網易雲音樂').count(), 0)
+  await shot('empty-qq')
+  await menu.getByText('新增歌單').click()
+  const name = menu.getByRole('textbox')
+  await name.fill('a'.repeat(21))
+  assert.ok(await menu.getByText('建立並加入').isDisabled())
+  await name.fill('  新清單  ')
+  await name.press('Enter')
+  await stage.getByText('已加入「新清單」').waitFor()
+  assert.deepEqual(writes.splice(3), [
+    ['/api/user/playlist/create', '新清單'],
+    ['/api/user/playlist/tracks', { tid: '43', op: 'add', songs: [{ id: qq.id, type: 0 }] }],
+  ])
+  await stage.locator('.favorite').click()
+  await menu.getByText('新增歌單').click()
+  await name.fill('Empty')
+  await name.press('Enter')
+  await stage.getByText('已建立「Empty」，請打開歌單確認歌曲是否已加入。').waitFor()
+  assert.deepEqual(writes.splice(3), [
+    ['/api/user/playlist/create', 'Empty'],
+    ['/api/user/playlist/tracks', { tid: '44', op: 'add', songs: [{ id: qq.id, type: 0 }] }],
+  ])
+  const ordinary = [{ dirId: 2, dirName: 'Evening', tid: 42, songNum: 1 }]
+  qqLists = Array.from({ length: 18 }, (_, i) => ({ tid: 100 + i, dirId: 4 + i, dirName: '歌單 ' + i })).concat(
+    ordinary,
+  )
+  await stage.locator('.favorite').click()
+  await menu.getByText('QQ 音樂', { exact: true }).waitFor()
+  await menu.getByText('Empty').waitFor()
+  await menu.getByText('重新整理歌單').click()
+  await menu.getByText('Evening').scrollIntoViewIfNeeded()
+  await withinScreen(menu)
+  await withinScreen(menu.getByText('Evening'))
+  await shot('fullscreen-qq')
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  qqLists = ordinary
+  await page.keyboard.press('Escape')
   await neRow.locator('.thumb').click()
   await page.getByTitle('暫停', { exact: true }).waitFor()
   assert.match(await page.locator('footer .now-info a').last().getAttribute('href'), /source=netease/)
   await page.getByTitle('播放中', { exact: true }).click()
-  const stage = page.locator('.stage')
   const picker = page.locator('dialog.lyric-picker')
   const current = (text) => stage.locator('[data-amll-role="main"]').filter({ hasText: text }).first().waitFor()
   await current('原版')
@@ -246,11 +327,29 @@ try {
   await menu.getByText(list.name).waitFor()
   await withinScreen(menu)
   await shot('mobile')
-  await menu.getByText('資料庫（我喜歡）').click()
+  await menu.getByText('本機收藏').click()
   assert.equal(writes.length, 3)
   await page.goto(`${base}/#likes`)
   await neRow.waitFor()
-  assert.equal(await page.locator('main .track').count(), 1)
+  await page.locator('main').getByText('Cloud saved').waitFor()
+  assert.equal(await page.locator('main').getByText('QQ saved').count(), 0)
+  await page.locator('main a[href="#likes?source=qq"]').click()
+  await page.locator('main').getByText('QQ saved').waitFor()
+  assert.equal(await page.locator('main').getByText('Cloud saved').count(), 0)
+  assert.equal(await qqRow.count(), 0)
+  await page.locator('.likes-heading a').click()
+  await page.locator('main a[href="#likes?local=1&source=qq"]').click()
+  await qqRow.waitFor()
+  assert.equal(await neRow.count(), 0)
+  await page.reload()
+  await qqRow.waitFor()
+  assert.equal(await neRow.count(), 0)
+  await page.locator('main a[href="#likes?local=1&source=netease"]').click()
+  await neRow.waitFor()
+  assert.equal(await qqRow.count(), 0)
+  await page.locator('.likes-heading a').click()
+  await page.locator('main a[href="#likes?source=netease"]').click()
+  await page.locator('main').getByText('Cloud saved').waitFor()
   await page.getByTitle('導覽', { exact: true }).click()
   await account.locator('button.account-user').click()
   await card.getByText('登出').click()
@@ -258,11 +357,12 @@ try {
   await page.locator('aside').getByText(qqProfile.nickname).waitFor()
   await page.locator('aside').getByText('Evening').waitFor()
   assert.equal(await page.locator('aside nav').getByText(list.name).count(), 0)
+  await page.locator('main').getByText('QQ saved').waitFor()
+  assert.equal(await page.locator('main .source-filters').count(), 0)
+  assert.equal(await page.locator('main').getByText('Cloud saved').count(), 0)
   assert.equal(await page.locator('main .track').count(), 1)
   assert.deepEqual(errors, [])
-  console.log(
-    'Dual-platform login, keyboard, cross-platform writes, playback, AMLL auto/manual/original, sorting and logout passed',
-  )
+  console.log('Dual-platform login, keyboard, source-specific favorites, playback, AMLL, sorting and logout passed')
 } catch (error) {
   await shot('failure')
   throw error

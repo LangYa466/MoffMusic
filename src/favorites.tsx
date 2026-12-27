@@ -1,6 +1,6 @@
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, LoaderCircle, Music2, Search } from 'lucide-react'
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { Check, LoaderCircle, Music2, Plus, RefreshCw, X } from 'lucide-react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { LoginButton, openLogin, profileId, useAccount, useLikes, usePlaylists, type AccountStatus } from './accounts'
 import { ActionPopover } from './ActionPopover'
 import {
@@ -19,21 +19,20 @@ import { useText } from './language'
 import { useLocalLikes } from './local-likes'
 import { usePlayer } from './player'
 import { matchTrack } from './room-match'
-import { platforms } from './source'
 
 export function heartPlaylistName(name: string, source: Source) {
   return `${name ? `${name}的` : '我的'}紅心歌單（${sources[source]}）`
 }
 
-type Destination = { track: Song; original: Song; source: Source; accountId: string } & (
-  { playlist: Playlist } | { liked: boolean }
+type Destination = { track: Song; source: Source; accountId: string } & (
+  { playlist: Pick<Playlist, 'id' | 'name' | 'source'> } | { liked: boolean } | { newName: string; source: 'qq' }
 )
 
-async function save(input: Destination) {
+async function save(input: Exclude<Destination, { newName: string }>) {
   const { track, source } = input
-  if ((track.source ?? 'qq') !== source) throw new Error('歌曲來源與歌單不符，請重新選擇。')
   if ('playlist' in input) {
     const { playlist } = input
+    if ((playlist.source ?? 'qq') !== source) throw new Error('歌曲來源與歌單不符，請重新選擇。')
     const result =
       source === 'netease'
         ? await api('/netease/playlist/tracks', {}, { id: track.id, playlistId: Number(playlist.id) })
@@ -57,6 +56,7 @@ async function save(input: Destination) {
 }
 
 type FavoritesState = {
+  transfer: (track: Song) => void
   local: Set<string>
   hearts: Set<string>
   pending: Set<string>
@@ -66,6 +66,7 @@ const Favorites = createContext<FavoritesState | null>(null)
 
 export function FavoritesProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient()
+  const [original, transfer] = useState<Song>()
   const qq = useLikes('qq')
   const netease = useLikes('netease')
   const items = useLocalLikes((s) => s.items)
@@ -79,26 +80,47 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
     filters: { mutationKey: ['favorite'], status: 'pending' },
     select: (m) => m.state.variables as Destination,
   })
-  const pending = useMemo(
-    () => new Set(saving.flatMap(({ original, track }) => [songKey(original), songKey(track)])),
-    [saving],
-  )
+  const pending = useMemo(() => new Set(saving.map(({ track }) => songKey(track))), [saving])
   function current({ source, accountId }: Destination) {
     return profileId(client.getQueryData<AccountStatus>(['account', source])?.profile) === accountId
   }
   const mutation = useMutation({
     mutationKey: ['favorite'],
     networkMode: 'always',
-    mutationFn: (input: Destination) => {
+    mutationFn: async (input: Destination) => {
       if (!current(input)) throw new Error('帳號已變更，請重新選擇歌單。')
+      if (input.track.local || (input.track.source ?? 'qq') !== input.source) {
+        throw new Error('歌曲來源與歌單不符，請重新選擇。')
+      }
+      if ('newName' in input) {
+        const { track, newName } = input
+        favoriteRequest(track, true)
+        const list = await api('/user/playlist/create', {}, { name: newName }).catch((error) => {
+          if (error instanceof TypeError || error.name === 'TimeoutError') {
+            throw new Error('連線中斷，請先重新整理歌單，確認是否已建立。')
+          }
+          throw error
+        })
+        if (!current(input)) throw new Error('帳號已變更，未加入歌曲。')
+        if (!list.verified || !Number.isSafeInteger(list.tid) || list.tid <= 0) {
+          throw new Error('無法確認歌單是否已建立，請重新整理歌單。')
+        }
+        const playlist = { id: String(list.tid), name: list.name || newName }
+        try {
+          return await save({ ...input, playlist })
+        } catch (error) {
+          if (error instanceof LoginRequired) throw error
+          throw new Error(`已建立「${playlist.name}」，請打開歌單確認歌曲是否已加入。`)
+        }
+      }
       return save(input)
     },
     onSuccess: async (notice, input) => {
       if (!current(input)) return
       const { track, source, accountId } = input
-      if ('playlist' in input) {
+      if (!('liked' in input)) {
         void client.invalidateQueries({ queryKey: ['library', source, accountId] })
-        void client.invalidateQueries({ queryKey: ['own', source, input.playlist.id] })
+        if ('playlist' in input) void client.invalidateQueries({ queryKey: ['own', source, input.playlist.id] })
       } else {
         const key = ['likes', source, accountId]
         await client.cancelQueries({ queryKey: key })
@@ -117,10 +139,101 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
         void client.invalidateQueries({ queryKey: ['account', input.source] })
         openLogin(error.source)
       } else usePlayer.setState({ notice: error.message })
-      void client.invalidateQueries({ queryKey: ['likes', input.source, input.accountId] })
+      void client.invalidateQueries({
+        queryKey: ['liked' in input ? 'likes' : 'library', input.source, input.accountId],
+      })
     },
   })
-  return <Favorites.Provider value={{ local, hearts, pending, save: mutation.mutate }}>{children}</Favorites.Provider>
+  return (
+    <Favorites.Provider value={{ local, hearts, pending, transfer, save: mutation.mutate }}>
+      {children}
+      {original && <Transfer original={original} close={() => transfer(undefined)} />}
+    </Favorites.Provider>
+  )
+}
+
+export function TransferAction({ track }: { track: Song }) {
+  const tr = useText()
+  const { transfer } = useContext(Favorites)!
+  if (track.local || !track.mid) return null
+  const target = track.source === 'netease' ? 'qq' : 'netease'
+  return (
+    <button role="menuitem" aria-haspopup="dialog" onClick={() => transfer(track)}>
+      <PlatformMark source={target} size={17} />
+      {tr(`加入 ${sources[target]} 歌單`)}
+    </button>
+  )
+}
+
+function Transfer({ original, close }: { original: Song; close: () => void }) {
+  const tr = useText()
+  const ref = useRef<HTMLDialogElement>(null)
+  const source = original.source === 'netease' ? 'qq' : 'netease'
+  const account = useAccount(source)
+  const match = useQuery({
+    queryKey: [
+      'match',
+      songKey(original),
+      source,
+      original.name,
+      original.subtitle,
+      original.duration,
+      original.isrc,
+      original.album.name,
+      original.artists,
+    ],
+    enabled: !!account.id,
+    queryFn: async ({ signal }) => (await matchTrack(original, source, signal)) ?? null,
+  })
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  const result = match.data
+  return (
+    <dialog ref={ref} className="like-menu transfer" aria-labelledby="transfer-title" onCancel={close}>
+      <header>
+        <PlatformMark source={source} size={18} />
+        <strong id="transfer-title">{tr(`加入 ${sources[source]} 歌單`)}</strong>
+        <button title={tr('關閉')} onClick={close}>
+          <X size={18} />
+        </button>
+      </header>
+      {!account.id ? (
+        <button
+          onClick={() => {
+            close()
+            openLogin(source)
+          }}
+        >
+          {tr(`登入 ${sources[source]}`)}
+        </button>
+      ) : result ? (
+        <>
+          <p role="status">
+            {tr(
+              `配對版本：${result.name} · ${result.artists.map((a) => a.name).join('、')} · ${time(result.duration)}`,
+            )}
+          </p>
+          <Playlists key={account.id} accountId={account.id} source={source} track={result} close={close} addOnly />
+        </>
+      ) : (
+        <>
+          <p role="status">
+            {tr(
+              match.isError
+                ? '配對失敗，請稍後重試。'
+                : match.isFetching
+                  ? '正在比對…'
+                  : '找不到相符的錄音版本，未變更歌單。',
+            )}
+          </p>
+          {!match.isFetching && <button onClick={() => match.refetch()}>{tr('再試一次')}</button>}
+        </>
+      )}
+    </dialog>
+  )
 }
 
 export function Like({ track }: { track: Song }) {
@@ -157,7 +270,8 @@ export function Like({ track }: { track: Song }) {
 function Destinations({ track, close }: { track: Song; close: () => void }) {
   const tr = useText()
   const favorites = useContext(Favorites)!
-  const [source, setSource] = useState<Source>(track.source ?? 'qq')
+  const source = track.source ?? 'qq'
+  const account = useAccount(source)
   const liked = favorites.local.has(songKey(track))
   return (
     <>
@@ -166,100 +280,98 @@ function Destinations({ track, close }: { track: Song; close: () => void }) {
         onClick={() => {
           const saved = useLocalLikes.getState().toggle(track)
           usePlayer.setState({
-            notice: !saved ? '無法儲存收藏，請檢查本機儲存空間。' : liked ? '已從「我喜歡」移除' : '已加入「我喜歡」',
+            notice: !saved ? '無法儲存收藏，請檢查本機儲存空間。' : liked ? '已從本機收藏移除' : '已加入本機收藏',
           })
           close()
         }}
       >
         <Glyph name="favorite" size={17} filled={liked} />
-        <span>{tr('資料庫（我喜歡）')}</span>
+        <span>{tr('本機收藏')}</span>
         {liked && <Check size={16} />}
       </button>
-      <div className="destinations" role="group" aria-label={tr('收藏平台')}>
-        {platforms.map((platform) => (
-          <button
-            key={platform}
-            aria-pressed={platform === source}
-            onPointerEnter={(event) => {
-              if (event.pointerType === 'mouse') setSource(platform)
-            }}
-            onClick={() => setSource(platform)}
-          >
-            <PlatformMark source={platform} size={16} />
-            {tr(sources[platform])}
-          </button>
-        ))}
+      <div className="favorite-source">
+        <PlatformMark source={source} size={16} />
+        {tr(sources[source])}
       </div>
-      <Playlists key={source} original={track} source={source} close={close} />
+      {account.id ? (
+        <Playlists key={account.id} track={track} source={source} accountId={account.id} close={close} />
+      ) : (
+        <div className="destination-login">
+          <LoginButton source={source} />
+        </div>
+      )}
     </>
   )
 }
 
-function Playlists({ original, source, close }: { original: Song; source: Source; close: () => void }) {
+function Playlists({
+  track,
+  source,
+  accountId,
+  close,
+  addOnly = false,
+}: {
+  track: Song
+  source: Source
+  accountId: string
+  close: () => void
+  addOnly?: boolean
+}) {
   const tr = useText()
-  const account = useAccount(source)
   const playlists = usePlaylists(source)
   const likes = useLikes(source)
+  const [draft, setDraft] = useState<string | null>(null)
   const favorites = useContext(Favorites)!
-  const crossPlatform = (original.source ?? 'qq') !== source
-  // Don't send track metadata to another platform just because the pointer passed over its name.
-  const match = useQuery({
-    queryKey: [
-      'match',
-      songKey(original),
-      source,
-      original.name,
-      original.subtitle,
-      original.duration,
-      original.album.name,
-      original.artists.map((artist) => artist.name),
-    ],
-    enabled: false,
-    queryFn: async ({ signal }) => (await matchTrack(original, source, signal)) ?? null,
-  })
-  if (!account.data)
-    return (
-      <div className="destination-login">
-        <LoginButton source={source} />
-      </div>
-    )
-  const track = crossPlatform ? match.data : original
-  if (!track)
-    return (
-      <>
-        <p role="status">
-          {tr(
-            match.isError
-              ? '配對失敗，請稍後重試。'
-              : match.data === null
-                ? '找不到相符的錄音版本，未變更歌單。'
-                : `將以歌名和歌手在${sources[source]}搜尋對應版本。`,
-          )}
-        </p>
-        <button disabled={match.isFetching} onClick={() => match.refetch()}>
-          <Search size={16} />
-          {tr(match.isFetching ? '正在比對…' : '搜尋對應版本')}
-        </button>
-      </>
-    )
   const key = songKey(track)
   const liked = favorites.hearts.has(key)
   const saving = favorites.pending.has(key)
-  const target = { track, source, original, accountId: account.id! }
-  const created = playlists.data?.filter((list) => list.writable ?? list.own)
+  const target = { track, source, accountId }
+  const created = playlists.data?.filter((list) => (list.source ?? 'qq') === source && (list.writable ?? list.own))
+  if (source === 'qq' && draft !== null) {
+    const name = draft.trim()
+    const characters = Array.from(name)
+    const tooLong = characters.length > 20
+    const control = characters.some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+    const invalid = !name || tooLong || control || saving
+    return (
+      <form
+        className="playlist-create"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (invalid) return
+          favorites.save({ ...target, source, newName: name })
+          close()
+        }}
+      >
+        <input
+          autoFocus
+          aria-label={tr('QQ 音樂歌單名稱')}
+          placeholder={tr('歌單名稱（最多 20 字）')}
+          value={draft}
+          aria-invalid={tooLong || control}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        {tooLong && <p role="alert">{tr('歌單名稱最多 20 字。')}</p>}
+        {control && <p role="alert">{tr('歌單名稱不能含控制字元。')}</p>}
+        <div className="playlist-tools">
+          <button type="button" onClick={() => setDraft(null)}>
+            {tr('取消')}
+          </button>
+          <button className="accent" disabled={invalid}>
+            {tr('建立並加入')}
+          </button>
+        </div>
+      </form>
+    )
+  }
   return (
     <>
-      {crossPlatform && (
-        <p role="status">
-          {tr(`配對版本：${track.name} · ${track.artists.map((a) => a.name).join('、')} · ${time(track.duration)}`)}
-        </p>
-      )}
       <div className="dest-list">
         {likes.isError ? (
           <button onClick={() => likes.refetch()}>{tr('重新載入紅心歌單')}</button>
         ) : (
           <button
-            disabled={!likes.data || saving}
+            disabled={!likes.data || saving || (addOnly && liked)}
             aria-pressed={liked}
             onClick={() => {
               favorites.save({ ...target, liked: !liked })
@@ -267,7 +379,7 @@ function Playlists({ original, source, close }: { original: Song; source: Source
             }}
           >
             <Glyph name="favorite" size={17} filled={liked} />
-            <span>{tr(likes.isPending ? '正在載入紅心歌單…' : '紅心歌單')}</span>
+            <span>{tr(likes.isPending ? '正在載入紅心歌單…' : addOnly && liked ? '已在紅心歌單' : '紅心歌單')}</span>
             {liked && <Check size={16} />}
           </button>
         )}
@@ -286,9 +398,25 @@ function Playlists({ original, source, close }: { original: Song; source: Source
             {list.count != null && <small>{list.count}</small>}
           </button>
         ))}
-        {playlists.isLoading && <p role="status">{tr('正在載入歌單…')}</p>}
-        {playlists.isError && <button onClick={() => playlists.refetch()}>{tr('重新載入歌單')}</button>}
-        {created?.length === 0 && <p>{tr('還沒有可加入的自建歌單。')}</p>}
+        {playlists.isFetching ? (
+          <p role="status">{tr('正在載入歌單…')}</p>
+        ) : playlists.isError ? (
+          <p role="alert">{tr('無法取得歌單，請重新整理。')}</p>
+        ) : (
+          created?.length === 0 && <p>{tr('還沒有可加入的自建歌單。')}</p>
+        )}
+      </div>
+      <div className="playlist-tools">
+        {source === 'qq' && (
+          <button onClick={() => setDraft('')} disabled={saving}>
+            <Plus size={16} />
+            {tr('新增歌單')}
+          </button>
+        )}
+        <button disabled={playlists.isFetching} onClick={() => playlists.refetch()}>
+          <RefreshCw size={15} />
+          {tr('重新整理歌單')}
+        </button>
       </div>
     </>
   )

@@ -7,9 +7,15 @@ function read(): Song[] {
   try {
     const value = JSON.parse(localStorage.getItem(KEY) ?? '[]')
     if (!Array.isArray(value)) return []
-    return value.filter(
-      (song) => song?.mid && typeof song.name === 'string' && song.album && Array.isArray(song.artists) && !song.local,
-    )
+    const items: Song[] = []
+    for (const song of value) {
+      if (!song?.mid || typeof song.name !== 'string' || !song.album || !Array.isArray(song.artists) || song.local)
+        continue
+      // Older QQ entries have no provider. A numeric MID alone is not a NetEase identifier.
+      song.source ??= song.album.source ?? song.artists[0]?.source ?? 'qq'
+      if (song.source === 'netease' ? song.mid === String(song.id) : song.source === 'qq') items.push(song)
+    }
+    return items
   } catch {
     return []
   }

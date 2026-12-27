@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { createDesktopAccount } from '../desktop-account.mjs'
 import { startServer } from '../server.mjs'
+import { playlist } from '../src/catalog.ts'
 
 const require = createRequire(import.meta.url)
 const sdk = dirname(require.resolve('@yakult-green-tea/qq-music-api/serverless'))
@@ -96,6 +97,53 @@ function qr(t, token) {
     cancelSession: async () => {},
   }))
 }
+
+test('QQ only offers created folders for writes even when followed folders share their directory number', async (t) => {
+  const { call, resolver } = await server(t)
+  const cookie = `qqmusic_session=${await issue(resolver, account(Date.now() + day))}`
+  const mine = { tid: 42, dirId: 3, dirName: 'Mine', dirType: 0 }
+  const followed = { ...mine, tid: 43, dirName: 'Another account' }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const { method } = JSON.parse(init.body).req_0
+    if (method === 'GetPlaylistByUin') return reply({ v_playlist: [mine] })
+    assert.equal(method, 'CgiGetPlaylistFavInfo')
+    return reply({ v_list: [followed], total: 1, hasMore: false })
+  })
+  const result = await (await call('user/playlist', { cookie })).json()
+  const lists = result.playlist.map((raw) => playlist(raw, raw.moffOwned === true))
+  assert.deepEqual(
+    lists.map((item) => [item.name, item.writable]),
+    [
+      ['Mine', true],
+      ['Another account', false],
+    ],
+  )
+})
+
+test('QQ creates only a named playlist and checks the folder before adding a track', async (t) => {
+  const { call, resolver } = await server(t)
+  const cookie = `qqmusic_session=${await issue(resolver, account(Date.now() + day))}`
+  const create = 'user/playlist/create'
+  const list = { tid: 42, dirId: 3, dirName: 'Evening', dirType: 0 }
+  const changes = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const { method, param } = JSON.parse(init.body).req_0
+    if (method === 'GetPlaylistByUin') return reply({ v_playlist: [list] })
+    changes.push([method, param])
+    return reply({ retCode: 0, result: list })
+  })
+  assert.equal((await call(create, { body: { name: 'Evening' } })).status, 401)
+  assert.equal((await call(create, { cookie, body: { name: ' ' } })).status, 400)
+  assert.equal((await call('user/playlist/delete', { cookie, body: { tid: 42 } })).status, 404)
+  const result = await (await call(create, { cookie, body: { name: 'Evening' } })).json()
+  assert.deepEqual([result.tid, result.name, result.verified], [42, 'Evening', true])
+  const body = { op: 'add', tid: '42', songs: [{ id: 123, type: 0 }] }
+  assert.equal((await (await call('user/playlist/tracks', { cookie, body })).json()).changed, true)
+  assert.deepEqual(changes, [
+    ['AddPlaylist', { dirName: 'Evening' }],
+    ['AddSonglist', { dirId: 3, v_songInfo: [{ songId: 123, songType: 0 }] }],
+  ])
+})
 
 test('desktop QR login moves renewal material into native storage, not the HTTP response', async (t) => {
   const store = memory()
