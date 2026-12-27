@@ -76,9 +76,11 @@ export default function NeteaseLogin() {
       <button onClick={() => setAttempt((n) => n + 1)}>{tr('更新 QR Code')}</button>
       <small>
         {tr(
-          window.onAccountChanged
-            ? '桌面版會使用系統金鑰圈加密儲存登入資訊。若無法使用，關閉程式後需重新登入。'
-            : '網頁版只在本機伺服器執行期間保留登入，停止伺服器後需重新掃碼。',
+          window.MoffAndroid
+            ? '登入後會用 Android 金鑰庫加密保存。可用另一台裝置掃碼，或在官方 App 從相簿辨識截圖。'
+            : window.onAccountChanged
+              ? '桌面版會使用系統金鑰圈加密儲存登入資訊。若無法使用，關閉程式後需重新登入。'
+              : '網頁版只在本機伺服器執行期間保留登入，停止伺服器後需重新掃碼。',
         )}
       </small>
     </Modal>

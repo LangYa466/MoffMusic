@@ -12,6 +12,8 @@ MoffMusic 自行撰寫的原始碼與文件依 [MIT](LICENSE) 授權，© 2026 L
 | QQ Music API | [yakult-green-tea/qq-music-api](https://github.com/yakult-green-tea/qq-music-api) | MIT；作者另於 README 註明僅供學習、不可商用，使用前請確認適用條件 |
 | OpenCC WASM 與字典 | [OpenCC](https://github.com/BYVoid/OpenCC)、[opencc-wasm](https://www.npmjs.com/package/opencc-wasm) | Apache-2.0 |
 | Electron | [electron/electron](https://github.com/electron/electron) | MIT，Chromium 另有第三方聲明 |
+| Android 內嵌 Node.js | [digidem/nodejs-mobile 24.24.0-0](https://github.com/digidem/nodejs-mobile/releases/tag/v24.24.0-0) | MIT，APK 內的 `assets/licenses/node-LICENSE` 含相依元件聲明 |
+| AndroidX Activity | [AndroidX](https://developer.android.com/jetpack/androidx/releases/activity) | Apache-2.0 |
 | MPRIS | [@jellybrick/mpris-service](https://www.npmjs.com/package/@jellybrick/mpris-service) | MIT |
 | Lucide | [lucide-icons/lucide](https://github.com/lucide-icons/lucide) | ISC，部分圖示採 MIT |
 | QR Code Generator | [qrcode-generator](https://www.npmjs.com/package/qrcode-generator) | MIT |

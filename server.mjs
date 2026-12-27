@@ -309,13 +309,20 @@ function neteaseClients(desktop, store) {
 app.use((req, res, next) => {
   const port = req.socket.localPort
   if (![`localhost:${port}`, `127.0.0.1:${port}`].includes(req.headers.host)) return res.sendStatus(403)
-  if (desktopKey && req.get('X-Moff-Desktop') !== desktopKey) return res.sendStatus(403)
+  if (desktopKey) {
+    // Android WebView cannot attach custom headers to subresources or POST bodies.
+    const key =
+      process.platform === 'android'
+        ? /(?:^|;\s*)moff_app=([^;]+)/.exec(req.headers.cookie || '')?.[1]
+        : req.get('X-Moff-Desktop')
+    if (key !== desktopKey) return res.sendStatus(403)
+  }
   res.set('X-Frame-Options', 'DENY')
   res.set('Referrer-Policy', 'no-referrer')
   if (desktopKey)
     res.set(
       'Content-Security-Policy',
-      "default-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'self'",
     )
   next()
 })
@@ -537,7 +544,8 @@ function setSessionCookie(res, token, expiresAt) {
 }
 app.use('/api', async (req, res) => {
   const write =
-    req.method === 'POST' && ['/user/song/like', '/user/playlist/tracks', '/login/refresh'].includes(req.path)
+    req.method === 'POST' &&
+    ['/user/song/like', '/user/playlist/create', '/user/playlist/tracks', '/login/refresh'].includes(req.path)
   if (!write && !(req.method === 'GET' && (reads.has(req.path) || detail.test(req.path)))) return res.sendStatus(404)
   if (req.path === '/user/playlist/tracks' && (req.body?.op !== 'add' || req.body?.songs?.length !== 1)) {
     return res.status(400).json({ code: 400, message: '請選擇一首歌曲加入歌單。' })

@@ -114,6 +114,7 @@ try {
   page.setDefaultTimeout(12000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  await page.locator('.welcome .themes [title="深色"]').click()
   await page.locator('.welcome .close').click()
   const origin = new URL(page.url()).origin
   // An invalid legacy cookie must not survive the migration or sign anybody in.
@@ -200,6 +201,7 @@ try {
   await reopened.locator('.preferences-link').waitFor()
   assert.equal(new URL(reopened.url()).origin, origin)
   assert.equal(await reopened.locator('.welcome').count(), 0)
+  assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'dark')
   if (!(await reopened.locator('aside').isVisible())) await reopened.locator('.menu').click()
   await reopened.locator('.account').getByText('登入 QQ 音樂').waitFor()
   const retained = await reopened.context().cookies(origin + '/api/login/status')

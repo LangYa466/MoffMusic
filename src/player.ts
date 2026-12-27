@@ -147,15 +147,6 @@ function mediaInfo() {
   const { tracks, index } = state()
   const track = tracks[index]
   const t = useLanguage.getState().convert
-  if ('mediaSession' in navigator)
-    navigator.mediaSession.metadata = track
-      ? new MediaMetadata({
-          title: t(track.name),
-          artist: t(track.artists.map((a) => a.name).join('、')),
-          album: t(track.album.name),
-          artwork: track.album.cover ? [{ src: track.album.cover }] : [],
-        })
-      : null
   const info = track
     ? {
         // Room songs have a numeric ID before the playback MID is resolved.
@@ -169,7 +160,17 @@ function mediaInfo() {
         art: track.local ? '' : track.album.cover,
       }
     : null
-  syncTransport({ track: info })
+  const artist = info?.artists.join('、') ?? ''
+  if ('mediaSession' in navigator)
+    navigator.mediaSession.metadata = info
+      ? new MediaMetadata({
+          title: info.title,
+          artist,
+          album: info.album,
+          artwork: track.album.cover ? [{ src: track.album.cover }] : [],
+        })
+      : null
+  syncTransport({ track: window.MoffAndroid && info ? { title: info.title, artist, album: info.album } : info })
   if (window.linuxPlayer && info && track.local && track.album.cover) {
     const image = new Image()
     image.onload = () => {
@@ -594,6 +595,14 @@ export function remove(position: number) {
 
 declare global {
   interface Window {
+    MoffAndroid?: {
+      publish(state: string): void
+      ready(): void
+      theme(dark: boolean): void
+      systemDark(): boolean
+    }
+    moffCommand?: (name: string, value?: number) => void
+    moffBack?: () => boolean
     linuxPlayer?: {
       publish(state: Record<string, unknown>): void
       listen(handler: (command: string, value?: unknown) => void): void
@@ -613,7 +622,8 @@ function syncTransport(extra: Record<string, unknown> = {}) {
       session.setPositionState({ duration, playbackRate: rate, position: Math.min(duration, Math.max(0, position)) })
     } else session.setPositionState()
   }
-  window.linuxPlayer?.publish({
+  if (!window.linuxPlayer && !window.MoffAndroid) return
+  const snapshot = {
     ...extra,
     status: active ? (playing ? 'Playing' : 'Paused') : 'Stopped',
     position,
@@ -622,7 +632,9 @@ function syncTransport(extra: Record<string, unknown> = {}) {
     volume,
     shuffle,
     loop: mode === loops.Track ? 'Track' : mode === loops.Playlist ? 'Playlist' : 'None',
-  })
+  }
+  window.linuxPlayer?.publish(snapshot)
+  window.MoffAndroid?.publish(JSON.stringify(snapshot))
 }
 function command(name: string, value?: unknown) {
   switch (name) {
@@ -695,6 +707,7 @@ audio.onwaiting = () => {
   if (!audio.paused) update({ playing: false, position: playbackPosition() })
 }
 window.linuxPlayer?.listen(command)
+if (window.MoffAndroid) window.moffCommand = command
 if ('mediaSession' in navigator) {
   const session = navigator.mediaSession
   session.setActionHandler('play', () => command('play'))

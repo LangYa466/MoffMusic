@@ -177,6 +177,20 @@ dd {
 .line h2 {
   margin: 0 auto 0 0;
 }
+.likes-heading h1 {
+  margin: 0 auto 0 0;
+}
+.likes-heading a {
+  padding: 12px 0;
+  font-size: 14px;
+  color: var(--berry);
+}
+.likes-provider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
 label.accent,
 .accent,
 .mix {
@@ -225,6 +239,22 @@ label.accent,
 }
 .feedback.partial p {
   margin: 0;
+}
+.offline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  color: var(--muted);
+  padding-block: 16px;
+}
+.offline a {
+  padding-block: 12px;
+  color: var(--berry);
+}
+.offline ~ .feedback:not(.partial),
+.offline ~ .loading {
+  display: none;
 }
 .station-alternative {
   color: var(--berry);
@@ -674,7 +704,7 @@ main {
 }
 .tile,
 .track-name,
-.metadata > div {
+.now-copy {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -817,7 +847,7 @@ dt {
 .tile small,
 aside nav span,
 .account-name,
-.metadata > div > *,
+.now-copy > *,
 .now-info,
 .now-title {
   overflow: hidden;
@@ -922,6 +952,7 @@ aside nav span,
   color: var(--muted);
 }
 .song-actions button,
+.transfer button,
 .song-actions a {
   display: flex;
   width: 100%;
@@ -1312,12 +1343,12 @@ dialog.queue .line {
   font-size: 0.86em;
   font-weight: 500;
 }
-.metadata button {
+.metadata > .favorite {
   border-radius: 50%;
   padding: 11px;
   color: white;
 }
-.metadata .symbol {
+.metadata > .favorite .symbol {
   width: 23px;
   height: 23px;
 }
@@ -2064,7 +2095,23 @@ html[data-motion='reduced'] *::after {
   width: min(314px, calc(100vw - 16px));
   overscroll-behavior: contain;
   font-size: 14px;
+  font-weight: 400;
+  letter-spacing: normal;
   text-align: left;
+}
+.transfer {
+  max-height: calc(100dvh - 24px);
+  padding: 10px;
+}
+.transfer header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 10px;
+}
+.transfer header button {
+  width: auto;
+  margin-left: auto;
 }
 .like-menu .dest-list button:focus-visible {
   outline-offset: -3px;
@@ -2072,26 +2119,15 @@ html[data-motion='reduced'] *::after {
 .like-menu button[aria-pressed='true'] {
   color: var(--berry);
 }
-.like-menu .destinations {
+.like-menu .favorite-source {
   display: flex;
-  margin: 4px 0;
-  padding: 4px;
-  background: var(--selection);
-  border-radius: 12px;
-}
-.like-menu .destinations button {
-  flex: 1;
-  width: auto;
-  justify-content: center;
+  align-items: center;
   gap: 6px;
+  color: var(--muted);
   font-size: 13px;
-  min-height: 36px;
-  padding: 5px;
-}
-.like-menu .destinations [aria-pressed='true'] {
-  color: var(--ink);
-  background: var(--paper);
-  box-shadow: 0 1px 4px var(--shadow);
+  margin-top: 4px;
+  border-top: 1px solid var(--separator);
+  padding: 10px 10px 4px;
 }
 .like-menu button span {
   min-width: 0;
@@ -2110,6 +2146,36 @@ html[data-motion='reduced'] *::after {
   margin: 6px 10px;
   color: var(--muted);
   font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.playlist-tools {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--separator);
+}
+.playlist-tools button {
+  width: auto;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 5px;
+}
+.playlist-tools button:last-child {
+  margin-left: auto;
+}
+.playlist-create input {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--separator);
+  border-radius: 9px;
+  background: var(--shelf);
+  font-size: 16px;
+}
+.playlist-create .accent {
+  background: var(--key);
+  color: white;
 }
 .dest-list {
   max-height: min(290px, 45dvh);
@@ -2122,7 +2188,191 @@ html[data-motion='reduced'] *::after {
     font-size: 16px;
   }
   .like-menu button,
-  .account-row > button {
+  .account-row > button,
+  .filters button,
+  .song-actions button,
+  .song-actions a,
+  .login > button,
+  .stage .controls button,
+  .stage-actions button,
+  .top .search,
+  .track button:not(.thumb),
+  label.accent {
     min-height: 44px;
+  }
+  .top > button,
+  .stage .close,
+  .track .favorite,
+  .track .row-menu {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .stage .progress input[type='range'] {
+    height: 38px;
+    border-block-width: 16px;
+  }
+  .stage .progress input::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+  }
+  .search kbd {
+    display: none;
+  }
+  .song-actions,
+  .account-card {
+    background: var(--paper);
+  }
+}
+html[data-android] {
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+html[data-android] :is(button, .mobile-tabs, .accent, .filters) {
+  user-select: none;
+}
+@media (max-width: 900px) {
+  html[data-android] .top {
+    padding-block: 9px;
+    margin-bottom: 8px;
+  }
+  html[data-android] .top .search {
+    width: auto;
+    flex: 1;
+  }
+  html[data-android] .top .search input::placeholder {
+    text-overflow: ellipsis;
+  }
+  html[data-android] footer .sound-btn {
+    display: none;
+  }
+  html[data-android] .filters > a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+  html[data-android] .filters {
+    margin-bottom: 12px;
+  }
+  html[data-android] main > article > h1 {
+    margin-bottom: 14px;
+  }
+  html[data-android] footer :is(.controls, .tools) button {
+    width: 44px;
+    min-height: 44px;
+  }
+  html[data-android] footer .now-title {
+    min-height: 22px;
+  }
+  html[data-android] #root:has(main input:not([type='range']):focus) :is(footer, .mobile-tabs) {
+    display: none;
+  }
+  html[data-android] #root:has(main input:not([type='range']):focus) main {
+    padding-bottom: 16px;
+  }
+}
+@media (max-width: 374px) {
+  html[data-android] footer .controls > button:nth-child(2) {
+    display: none;
+  }
+  html[data-android] .login {
+    padding-inline: 12px;
+  }
+  html[data-android] .login .filters {
+    gap: 2px;
+  }
+}
+@media (orientation: landscape) and (max-height: 550px) {
+  html[data-android] .stage[open] {
+    padding-block: 4px;
+    overflow-y: auto;
+  }
+  html[data-android] .stage .sleeve {
+    width: min(100%, clamp(56px, 100dvh - 220px, 36dvh));
+  }
+  html[data-android] .stage .synced {
+    height: calc(100dvh - 56px);
+    margin-top: 48px;
+  }
+  html[data-android] .stage .controls {
+    flex-wrap: wrap;
+  }
+  html[data-android] .welcome .guide-art {
+    display: none;
+  }
+  html[data-android] .welcome .close {
+    background: var(--shelf);
+    color: var(--ink);
+  }
+  html[data-android] .welcome h1 {
+    margin-right: 36px;
+  }
+}
+@media (orientation: landscape) and (max-height: 550px) and (max-width: 900px) {
+  html[data-android] {
+    --bottom: 82px;
+  }
+  html[data-android] footer {
+    margin: 0;
+    bottom: 8px;
+    left: 8px;
+    right: calc(36% + 16px);
+    padding-inline: 8px;
+    gap: 2px;
+  }
+  html[data-android] footer .now > button:first-child {
+    width: 36px;
+  }
+  html[data-android] .source-filters:has(+ .filters),
+  html[data-android] .source-filters + .filters {
+    display: inline-flex;
+    margin-bottom: 4px;
+  }
+  html[data-android] .source-filters:has(+ .filters) {
+    margin-right: 12px;
+  }
+  html[data-android] main .filters a {
+    padding: 6px 11px;
+  }
+  html[data-android] .track-actions {
+    margin-block: 6px;
+  }
+  html[data-android] main > article > h1 {
+    font-size: 22px;
+    margin-bottom: 6px;
+  }
+  html[data-android] .mobile-tabs {
+    width: 36%;
+    right: 8px;
+    left: auto;
+    bottom: 8px;
+  }
+  html[data-android] .mobile-tabs a {
+    font-size: 10px;
+    min-width: 0;
+  }
+  html[data-android] dialog.login {
+    width: min(570px, 96vw);
+    padding: 12px 20px;
+  }
+  html[data-android] dialog.login img {
+    float: left;
+    width: min(170px, 54dvh);
+    margin-right: 12px;
+  }
+  html[data-android] .login .filters {
+    margin-block: 6px;
+  }
+}
+@media (orientation: landscape) and (max-height: 550px) and (max-width: 650px) {
+  html[data-android] footer .controls > button:nth-child(2) {
+    display: none;
+  }
+  html[data-android] .stage[open] {
+    grid-template-columns: minmax(235px, 1fr) minmax(0, 1fr);
+    gap: 3vw;
+  }
+  html[data-android] .stage.cover-view[open] {
+    grid-template-columns: 1fr;
   }
 }

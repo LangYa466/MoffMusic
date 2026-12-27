@@ -180,7 +180,7 @@ export function LyricsPage({ track }: { track: Song }) {
           <Cover key={track.album.cover} src={track.album.cover} eager />
         </div>
         <div className="metadata">
-          <div>
+          <div className="now-copy">
             {track.mid ? (
               <a href={link('song', track.mid, track.name, '', track.source)}>{tr(track.name)}</a>
             ) : (

@@ -1,20 +1,9 @@
-import {
-  AudioLines,
-  Captions,
-  Check,
-  Headphones,
-  Monitor,
-  Moon,
-  Palette,
-  RotateCcw,
-  SlidersHorizontal,
-  Sun,
-  X,
-} from 'lucide-react'
+import { AudioLines, Captions, Check, Headphones, Palette, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { changeLanguage, useText } from './language'
 import { LanguagePicker, showGuide } from './welcome'
+import { ThemePicker, useTheme } from './theme'
 import { sleepAfter, usePlayer } from './player'
 import { changeSound, configure, defaults, usePreferences } from './preferences'
 import { frequencies, presets, type Preset } from './sound'
@@ -38,54 +27,6 @@ export function SoundButton() {
     >
       <SlidersHorizontal size={19} />
     </button>
-  )
-}
-
-const useTheme = create(() => ({ theme: document.documentElement.dataset.theme || 'system' }))
-const darkScheme = matchMedia('(prefers-color-scheme: dark)')
-function applyTheme() {
-  const { theme } = useTheme.getState()
-  const dark = theme === 'dark' || (theme === 'system' && darkScheme.matches)
-  localStorage.setItem('moff.theme', theme)
-  document.documentElement.dataset.theme = theme
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#222226' : '#f4f4f7')
-}
-applyTheme()
-useTheme.subscribe(applyTheme)
-darkScheme.addEventListener('change', applyTheme)
-
-function ThemePicker() {
-  const tr = useText()
-  const theme = useTheme((s) => s.theme)
-  const choices = [
-    ['system', '跟隨系統', Monitor],
-    ['light', '淺色', Sun],
-    ['dark', '深色', Moon],
-  ] as const
-  return (
-    <fieldset className="themes">
-      <legend>{tr('主題')}</legend>
-      <div>
-        {choices.map(([value, title, Icon]) => (
-          <button
-            key={value}
-            title={tr(title)}
-            aria-pressed={theme === value}
-            onClick={() => useTheme.setState({ theme: value })}
-          >
-            <span className={'sample ' + value} aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
-            <span>
-              <Icon size={15} />
-              {tr(title)}
-            </span>
-          </button>
-        ))}
-      </div>
-    </fieldset>
   )
 }
 

@@ -7,4 +7,7 @@ licenses/
 media/
 patches/
 package-lock.json
+android/.gradle/
+android/.cxx/
+android/gradlew*
 *.md

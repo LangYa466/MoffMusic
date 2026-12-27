@@ -132,9 +132,11 @@ function Login({ fromRoom }: { fromRoom: boolean }) {
       <button onClick={() => setAttempt((n) => n + 1)}>{tr('更新 QR Code')}</button>
       <small>
         {tr(
-          window.onAccountChanged
-            ? '桌面版會使用系統金鑰圈加密儲存登入資訊。若無法使用，關閉程式後需重新登入。'
-            : '登入資訊會保留在此瀏覽器，直到登出或授權到期。',
+          window.MoffAndroid
+            ? '登入後會用 Android 金鑰庫加密保存。可用另一台裝置掃碼，或在官方 App 從相簿辨識截圖。'
+            : window.onAccountChanged
+              ? '桌面版會使用系統金鑰圈加密儲存登入資訊。若無法使用，關閉程式後需重新登入。'
+              : '登入資訊會保留在此瀏覽器，直到登出或授權到期。',
         )}
       </small>
     </Modal>
@@ -156,7 +158,7 @@ function Page({ kind, params }: { kind: string; params: URLSearchParams }) {
       return <Today />
     case 'library':
     case 'likes':
-      return <Library liked={kind === 'likes'} />
+      return <Library liked={kind === 'likes'} source={source} local={params.get('local') === '1'} />
     case 'hearts':
       return <HeartPlaylist source={source ?? 'qq'} />
     case 'collection':
@@ -263,6 +265,16 @@ function App() {
   const tab = useSettings((s) => s.tab)
   const guide = useGuide((s) => s.open)
   const [hash, setHash] = useState(location.hash)
+  const [offline, setOffline] = useState(!navigator.onLine)
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
   const [nav, setNav] = useState(false)
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('moff.sidebar') === 'hidden')
   const main = useRef<HTMLElement>(null)
@@ -290,11 +302,33 @@ function App() {
   const [refreshFailed, setRefreshFailed] = useState(false)
   const { refetch } = account
   useEffect(() => {
-    return window.onAccountChanged?.(() => {
+    function changed() {
       void cache.cancelQueries({ queryKey: ['account', 'qq'] })
       void refetch()
-    })
+    }
+    if (!window.MoffAndroid) return window.onAccountChanged?.(changed)
+    window.addEventListener('moff-account', changed)
+    return () => window.removeEventListener('moff-account', changed)
   }, [refetch])
+  useEffect(() => {
+    if (!window.MoffAndroid) return
+    window.moffBack = () => {
+      const popover = document.querySelector<HTMLElement>(':popover-open')
+      const dialog =
+        document.activeElement?.closest('dialog[open]') ?? Array.from(document.querySelectorAll('dialog[open]')).at(-1)
+      if (popover) popover.hidePopover()
+      else if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
+      else if (document.querySelector('aside.visible')) setNav(false)
+      else if (usePlayer.getState().rail) usePlayer.setState({ rail: '' })
+      else if (depth.current > 0) history.back()
+      else return false
+      return true
+    }
+    window.MoffAndroid.ready()
+    return () => {
+      delete window.moffBack
+    }
+  }, [])
   useEffect(() => {
     const controller = new AbortController()
     let lastCheck = 0
@@ -390,7 +424,7 @@ function App() {
         e.altKey ||
         useSettings.getState().tab ||
         useGuide.getState().open ||
-        document.querySelector('.update-notice[open],.lyric-picker[open],:popover-open')
+        document.querySelector('.update-notice[open],.lyric-picker[open],.transfer[open],:popover-open')
       )
         return
       if (e.key === 'Escape') setNav(false)
@@ -581,6 +615,12 @@ function App() {
           </p>
         )}
         <article key={hash}>
+          {offline && kind !== 'local' && (
+            <div className="offline" role="status">
+              {tr('目前離線，連線後會自動更新。')}
+              <a href="#local">{tr('開啟本機音樂')}</a>
+            </div>
+          )}
           <Page kind={kind} params={params} />
         </article>
       </main>

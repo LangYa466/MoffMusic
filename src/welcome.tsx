@@ -14,6 +14,7 @@ import { create } from 'zustand'
 import { changeLanguage, useLanguage, useText, type Language } from './language'
 import { Glyph, PlatformMark } from './icons'
 import { openLogin, useAccount } from './accounts'
+import { ThemePicker } from './theme'
 
 export const useGuide = create(() => ({ open: !location.hash && localStorage.getItem('moff.welcome') !== 'done' }))
 export function showGuide() {
@@ -121,9 +122,9 @@ export function Welcome() {
         </h1>
         {page === 0 && (
           <>
-            <p>{tr('把電腦裡的音樂與 QQ 音樂、網易雲音樂歌單放在一起聽。先選擇介面和歌詞的顯示語言。')}</p>
+            <ThemePicker />
             <LanguagePicker />
-            <small>{tr('主題、語言和新手引導，隨時可在「設定 → 外觀」找到。')}</small>
+            <small>{tr('之後可在「設定 → 外觀」變更主題和語言。')}</small>
           </>
         )}
         {page === 1 && (
@@ -174,8 +175,12 @@ export function Welcome() {
               {tr('用音效調整等化器，在設定中選擇音質與睡眠計時。')}
             </li>
             <li>
-              <Keyboard />
-              {tr('空白鍵暫停或播放，Ctrl + K 搜尋，Ctrl + , 開啟設定。')}
+              {window.MoffAndroid ? <Headphones /> : <Keyboard />}
+              {tr(
+                window.MoffAndroid
+                  ? '切到其他應用程式時，可以從通知列暫停或切歌。'
+                  : '空白鍵暫停或播放，Ctrl + K 搜尋，Ctrl + , 開啟設定。',
+              )}
             </li>
           </ul>
         )}

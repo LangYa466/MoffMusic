@@ -34,6 +34,7 @@ test('malformed and conflicting invitations fail before resolution', async () =>
     'room/enc/extra',
     'x'.repeat(257),
     'https://elsewhere.example/?showid=ROOM',
+    'https://[invalid/?showid=ROOM',
     'ftp://i.y.qq.com/?showid=ROOM',
     'https://i.y.qq.com.example/?showid=ROOM',
     'https://i.y.qq.com@elsewhere.example/?showid=ROOM',

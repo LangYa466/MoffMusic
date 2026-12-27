@@ -25,9 +25,13 @@ function unique(previous, value) {
 // A URL result still needs resolving. Validate each hop before trusting even a direct room ID.
 export function parseInviteUrl(value, base) {
   if (value.indexOf('://') !== value.lastIndexOf('://')) throw new InvitationError('一次只能貼上一個邀請連結。')
-  const url = URL.parse(value, base)
+  let url
+  try {
+    url = new URL(value, base)
+  } catch {
+    throw new InvitationError('無法從連結辨識房間 ID，請貼上 QQ 音樂的一起聽分享連結。')
+  }
   if (
-    !url ||
     !/^https?:$/.test(url.protocol) ||
     !/(^|\.)(y\.qq\.com|url\.cn)$/.test(url.hostname) ||
     url.username ||

@@ -4,5 +4,14 @@ dist/
 .env*
 test-results/
 release/
+android/.gradle/
+android/.cxx/
+android/build/
+android/local.properties
+android/.idea/
+*.jks
+*.keystore
+*.p12
+*.pfx
 build/dependencies.txt
 *.log

@@ -177,6 +177,8 @@ try {
   await page.goto(`${base}/#daily`)
   cloud.name = 'Another Sky'
   await main.getByRole('button', { name: '登入 網易雲音樂' }).click()
+  await page.getByRole('dialog', { name: '登入 網易雲音樂' }).getByRole('img').waitFor()
+  await page.clock.fastForward(1800)
   await page.locator('aside .account-name', { hasText: 'Rain' }).waitFor()
   await main.getByText('Another Sky').waitFor()
   assert.deepEqual(await titles.allTextContents(), ['Another Sky'])

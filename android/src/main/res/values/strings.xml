@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name" translatable="false">MoffMusic</string>
+    <string name="retry">%1$s\n重新載入</string>
+</resources>

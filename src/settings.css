@@ -5,6 +5,16 @@
   width: 37px;
   height: 37px;
 }
+@media (pointer: coarse) {
+  .preferences :is(button, .setting select),
+  .welcome :is(button, .language-options label) {
+    min-height: 44px;
+  }
+  .preferences header button,
+  .welcome .close {
+    min-width: 44px;
+  }
+}
 .preferences {
   width: min(530px, calc(100vw - 24px));
   max-width: none;
@@ -100,7 +110,7 @@
 }
 .themes > div {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 .themes button {
@@ -485,7 +495,27 @@
   font-weight: 400;
 }
 .guide-text .language-picker {
-  margin-block: 20px 12px;
+  margin-block: 14px 10px;
+}
+.welcome:has(.themes) .guide-art {
+  height: clamp(80px, 19dvh, 162px);
+}
+@media (max-width: 390px) {
+  .themes > div {
+    gap: 6px;
+  }
+  .themes button > span:last-child {
+    font-size: 12px;
+    gap: 3px;
+  }
+}
+@media (max-height: 650px) {
+  .welcome:has(.themes) .guide-art {
+    height: 72px;
+  }
+  .welcome:has(.themes) .guide-nav {
+    margin-top: 12px;
+  }
 }
 .guide-nav {
   display: grid;
@@ -548,6 +578,51 @@
 .choice .platform-mark {
   width: 21px;
   height: 21px;
+}
+@media (orientation: landscape) and (max-height: 550px) {
+  .welcome:has(.themes) {
+    width: min(750px, 96vw);
+  }
+  .welcome:has(.themes) .guide-art {
+    display: none;
+  }
+  .welcome:has(.themes) .guide-text {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 8px 24px;
+    padding: 12px 24px;
+  }
+  .welcome:has(.themes) h1 {
+    margin: 4px 38px 8px 0;
+    font-size: 22px;
+  }
+  .welcome:has(.themes) :is(h1, small, .guide-nav) {
+    grid-column: 1 / -1;
+  }
+  .welcome:has(.themes) .close {
+    top: 7px;
+    background: var(--shelf);
+    color: var(--ink);
+  }
+  .welcome:has(.themes) :is(.themes, .language-picker, small, .guide-nav) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .welcome .themes > div {
+    gap: 6px;
+  }
+  .welcome .themes .sample {
+    max-height: 56px;
+  }
+  .welcome .themes button > span:last-child {
+    white-space: nowrap;
+  }
+}
+@media (max-height: 330px) and (orientation: landscape) {
+  .welcome .guide-text > small {
+    display: none;
+  }
 }
 .welcome::backdrop {
   backdrop-filter: blur(12px);
